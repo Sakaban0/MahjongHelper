@@ -69,7 +69,7 @@ def exterior_clear(background, rect, side, diagonal_bevel=False):
         return False, 0.
     # A bevel from the row above/below may extend across the very end of
     # the corridor. Trim only the side probe; keep full face/overlap bounds.
-    inset = min(2, round(.02*h)) if diagonal_bevel else -.025*h
+    inset = round(.07*h) if diagonal_bevel else -.025*h
     strip = _strip(background, near, y+inset, far, y+h-inset)
     if strip is None or strip.size == 0:
         return False, 0.

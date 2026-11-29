@@ -81,6 +81,51 @@ def active(hwnd):
     return os.name == 'nt' and bool(user.IsWindow(hwnd)) and not user.IsIconic(hwnd) and user.GetForegroundWindow() == hwnd
 
 
+def pressed_pair_numbers():
+    if any(user.GetAsyncKeyState(vk) & 0x8000 for vk in (0x10,0x11,0x12,0x5b,0x5c)):
+        return set()
+    return {digit for digit in range(10) if any(
+        user.GetAsyncKeyState(base+digit) & 0x8000 for base in (0x30,0x60))}
+
+
+def click_pair(hwnd, centers, overlay_hwnd=None):
+    # Route client clicks to the game or its rendering child only.
+    user.WindowFromPoint.argtypes = [W.POINT]
+    user.WindowFromPoint.restype = W.HWND
+    user.IsChild.argtypes = [W.HWND, W.HWND]
+    user.ScreenToClient.argtypes = [W.HWND, C.POINTER(W.POINT)]
+    user.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+    user.ChildWindowFromPointEx.argtypes = [W.HWND, W.POINT, W.UINT]
+    user.ChildWindowFromPointEx.restype = W.HWND
+    messages = []
+    for x, y in centers:
+        point = W.POINT(x, y)
+        child = user.WindowFromPoint(point)
+        if child == overlay_hwnd and overlay_hwnd:
+            child = hwnd
+            while child:
+                local = W.POINT(x, y)
+                if not user.ScreenToClient(child, C.byref(local)):
+                    return
+                # Skip invisible, disabled and transparent children.
+                inner = user.ChildWindowFromPointEx(child, local, 7)
+                if not inner or inner == child:
+                    break
+                child = inner
+        if not child or (child != hwnd and not user.IsChild(hwnd, child)):
+            return
+        if not user.ScreenToClient(child, C.byref(point)):
+            return
+        messages.append((child, (point.x & 0xffff) | ((point.y & 0xffff) << 16)))
+    for child, pos in messages:
+        if not active(hwnd):
+            return
+        for message, keys in ((0x0201,1),(0x0202,0)):
+            if not user.PostMessageW(child, message, keys, pos):
+                raise RuntimeError('対象ウィンドウにクリックを送れませんでした')
+    return True
+
+
 def client_geometry(hwnd):
     rect, point = W.RECT(), W.POINT(0, 0)
     if not user.GetClientRect(hwnd, C.byref(rect)) or not user.ClientToScreen(hwnd, C.byref(point)):

@@ -286,6 +286,24 @@ def read_jade(image,result,settings):
         if t.pattern not in manual:
             t.pattern,t.confidence,t.runner_up=name,score,rival
         t.rect=rect
+    # A partly covered neighbour can retain its upper-left corner even when
+    # its visible rectangle is too small to fit as a playable face.
+    blockers = set(slots)
+    fitted_ids = {id(tile) for tile in slots.values()}
+    for neighbor in result.tiles:
+        u,v,w,h = neighbor.rect
+        if id(neighbor) in fitted_ids or not (.72*width <= w <= 1.12*width
+                and .72*height <= h <= 1.12*height):
+            continue
+        fits = []
+        for layer in planes:
+            cell = np.rint(([u,v]-origin-layer*offset)/pitch).astype(int)
+            error = np.linalg.norm(([u,v]-origin-layer*offset-cell*pitch)/geometry[:2])
+            fits.append((error, (layer, int(cell[0]), int(cell[1]))))
+        fits.sort()
+        if fits[0][0] <= .035 and (len(fits)==1 or fits[1][0]-fits[0][0] >= .02):
+            blockers.add(fits[0][1])
+
     for (z,x,y),t in slots.items():
         above=any(k>z and abs(a-x)<2 and abs(b-y)<2 for k,a,b in slots)
         if t.pattern == '白':
@@ -321,7 +339,7 @@ def read_jade(image,result,settings):
                 if strip.size and (strip.min(axis=2)>155).mean()>.48:
                     return True
             return any(abs(b-y)<2 and ((k==z and (a-x)*side==2) or
-                      (k>z and 1<=(a-x)*side<=3)) for k,a,b in slots)
+                      (k>z and 1<=(a-x)*side<=3)) for k,a,b in blockers)
         left_blocked=side_blocked(-1)
         right_blocked=side_blocked(1)
         free=not above and not (left_blocked and right_blocked)

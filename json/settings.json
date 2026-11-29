@@ -1,6 +1,6 @@
 {
-  "tile_width": 67.0,
-  "tile_height": 89.0,
+  "tile_width": 76.0,
+  "tile_height": 92.0,
   "layer_dx": -6.0,
   "layer_dy": -6.0,
   "threshold": 0.78,
@@ -14,12 +14,12 @@
   "auto_register": true,
   "use_bright_face_cue": false,
   "roi": [
-    0.045209,
-    0.094532,
-    0.933873,
-    0.852641
+    0.089453,
+    0.136957,
+    0.673047,
+    0.722464
   ],
-  "window_title": "Mah Jong",
+  "window_title": "Solitaire Mahjong Classic",
   "templates": [
     {
       "id": "三萬",
@@ -797,8 +797,8 @@
       "path": "templates/5ffb9cc1f99edf23e6e31cceac319aa8483c81980d6abb6fcc1939d26bd2651c.png"
     },
     {
-      "id": "自動-6197e856d8",
-      "group": "自動-6197e856d8",
+      "id": "六萬",
+      "group": "六萬",
       "path": "templates/999efac9c91f0dfa6061fa1c0d8eafac851ece472780350a0e0dbdb1c7c8b9c9.png"
     },
     {
@@ -817,8 +817,8 @@
       "path": "templates/bce29b47993b291a45169a495c6bae8e18e4d6ad1f882d34544222b27ae7804d.png"
     },
     {
-      "id": "自動-1b65e0aaef",
-      "group": "自動-1b65e0aaef",
+      "id": "六萬",
+      "group": "六萬",
       "path": "templates/d10c55cbe12a67b40354645e43429e3d9afe77d88e3bc1090d7f56dca1c05118.png"
     },
     {
@@ -897,13 +897,20 @@
       "path": "templates/ee8108cd4b8f2d236e094351290a9b9feeb0c149e6b573834f7180ae167c0d40.png"
     }
   ],
-  "ignored_regions": [],
+  "ignored_regions": [
+    [
+      0.5983749274521184,
+      0.0050150451354062184,
+      0.1497388276262333,
+      0.18655967903711135
+    ]
+  ],
   "stock_regions": [
     [
-      0.3143063583815029,
-      0.01956521739130435,
-      0.38583815028901736,
-      0.12934782608695652
+      0.3604178757980267,
+      0.009027081243731194,
+      0.23969820081253626,
+      0.16549648946840523
     ]
   ],
   "imported_bundle_entries": [
@@ -1062,11 +1069,11 @@
     "[\"七索\", \"七索\", \"ebad65179e7106b14b9999431b810b335d3f7573dde7c49f71dfe0ff9e1b8edf.png\"]",
     "[\"八索\", \"八索\", \"64d80232283de8b66d5deea9c66596d5f44e72851ec7b5c25ba92608ee66bcee.png\"]",
     "[\"九索\", \"九索\", \"5ffb9cc1f99edf23e6e31cceac319aa8483c81980d6abb6fcc1939d26bd2651c.png\"]",
-    "[\"自動-6197e856d8\", \"自動-6197e856d8\", \"999efac9c91f0dfa6061fa1c0d8eafac851ece472780350a0e0dbdb1c7c8b9c9.png\"]",
+    "[\"六萬\", \"六萬\", \"999efac9c91f0dfa6061fa1c0d8eafac851ece472780350a0e0dbdb1c7c8b9c9.png\"]",
     "[\"自動-ecd6d21ece\", \"自動-ecd6d21ece\", \"f776e3869b20ccb71a4a7d528de304d4df2a17cbffb8c49918bb00c7538d0b85.png\"]",
     "[\"自動-66e82a57bf\", \"自動-66e82a57bf\", \"41a309a09f5b312d7e7013f008846d345e3a99dec245782fb1c0f6b9da4c4b92.png\"]",
     "[\"自動-2d25e208cc\", \"自動-2d25e208cc\", \"bce29b47993b291a45169a495c6bae8e18e4d6ad1f882d34544222b27ae7804d.png\"]",
-    "[\"自動-1b65e0aaef\", \"自動-1b65e0aaef\", \"d10c55cbe12a67b40354645e43429e3d9afe77d88e3bc1090d7f56dca1c05118.png\"]",
+    "[\"六萬\", \"六萬\", \"d10c55cbe12a67b40354645e43429e3d9afe77d88e3bc1090d7f56dca1c05118.png\"]",
     "[\"自動-ae5ccd2bc9\", \"自動-ae5ccd2bc9\", \"cbc83afddba1433197031003dd0817792c4878229624d1bf1918ca3b284879c2.png\"]",
     "[\"自動-64232ed631\", \"自動-64232ed631\", \"5f66824282995d015fe3dc303334f156d1189b542357f423ceb69b2438fa61e0.png\"]",
     "[\"自動-9182d95996\", \"自動-9182d95996\", \"ce784fe4ed4c066ecda1e44e275cc1fedd3dcd909ffc578ea29c113a9f04a468.png\"]",
@@ -1086,6 +1093,11 @@
   "prioritize_stock": true,
   "prioritize_height": true,
   "pair_priority": "stock",
+  "pair_ranks": {
+    "stock": 1,
+    "height": 2,
+    "near": 3
+  },
   "no_pair_text": "取れるペアが見つかりません",
   "idle_text": "待機中",
   "recognizing_text": "画像認識中",
@@ -1093,16 +1105,19 @@
   "searching_text": "ペアを探しています",
   "notice_font_size": 18,
   "no_pair_position": [
-    0.05211694409666415,
-    0.11670696682575818
+    0.5098427357069485,
+    0.15461296682575792
   ],
-  "pair_count": 4,
+  "disjoint_pairs": true,
+  "pair_count": 20,
+  "pair_click_interval": 0.01,
+  "batch_pair_interval": 0.3,
   "initial_width": 1250,
   "initial_height": 900,
   "debug_mode": true,
   "remember_size": true,
   "last_size": [
     893,
-    633
+    884
   ]
 }

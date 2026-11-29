@@ -12,11 +12,11 @@ from PySide6.QtCore import Qt, QRectF, Signal, QObject, QRunnable, QThreadPool, 
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QShortcut, QKeySequence, QFontDatabase, QFontMetrics, QFont
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QMenu, QFileDialog, QMessageBox, QTableWidget, QTableWidgetItem,
-    QSplitter, QScrollArea, QTabWidget, QComboBox, QCheckBox, QDialog,
+    QListWidget, QListWidgetItem, QAbstractItemView, QSplitter, QScrollArea, QTabWidget, QComboBox, QCheckBox, QDialog,
     QDialogButtonBox, QFormLayout, QDoubleSpinBox, QSpinBox, QLineEdit)
 
 from . import __version__
-from .core import (Settings, Recognizer, Tile, Result, StabilityGate, read_image,
+from .core import (Settings, Recognizer, Tile, Result, effective_pair_ranks, StabilityGate, read_image,
                    write_image, infer_size, evaluate, project, pair_status, selection_highlight, same_face_detail)
 from .capture import PrintWindowCapture, list_windows, active, client_geometry, roi_pixels
 
@@ -51,15 +51,42 @@ def paint_zones(painter, entries, width, height, selected=-1):
     painter.restore()
 
 
+def displayed_slots(result, selected, count):
+    pinned = getattr(result, 'pinned_slots', None)
+    if pinned is not None:
+        return pinned
+    start = selected % len(result.pairs) if result.pairs else 0
+    return {i: pair for i, pair in enumerate(result.pairs[start:start+count])}
+
+
+def reconcile_slots(previous, result):
+    old = {t.index: t for t in previous.tiles}
+    lookup = {frozenset(pair): pair for pair in result.pairs}
+    matches = {}
+    for slot, pair in previous.pinned_slots.items():
+        ids = []
+        for index in pair:
+            tile = old[index]
+            x, y, w, h = tile.rect
+            candidates = [t.index for t in result.tiles if t.pattern == tile.pattern
+                          and abs(t.rect[0]+t.rect[2]/2-x-w/2)<.2*w
+                          and abs(t.rect[1]+t.rect[3]/2-y-h/2)<.2*h]
+            if len(candidates) == 1:
+                ids.append(candidates[0])
+        recognized = lookup.get(frozenset(ids))
+        if recognized is not None:
+            matches[slot] = recognized
+    return matches
+
+
 def paint_hints(painter, result, selected, all_tiles, labels=False, pair_count=1):
     if not result:
         return
-    start = selected % len(result.pairs) if result.pairs else 0
-    pairs = result.pairs[start:start+pair_count]
+    slots = displayed_slots(result, selected, pair_count)
     colors = ['#00e5ff', '#ff78c8', '#ffc04d', '#a991ff', '#64e6ab']
     palette = getattr(result, 'preview_colors', {})
     chosen = {}
-    for offset, pair in enumerate(pairs):
+    for offset, pair in slots.items():
         for index in pair:
             chosen.setdefault(index, colors[palette.get(pair, offset) % len(colors)])
     for tile in result.tiles:
@@ -76,10 +103,56 @@ def paint_hints(painter, result, selected, all_tiles, labels=False, pair_count=1
                 label += f' {tile.pattern}（部分）'
             painter.drawText(int(x), max(12, int(y)-3), label)
     lookup = {t.index: t for t in result.tiles}
-    for offset, pair in enumerate(pairs):
+    for offset, pair in slots.items():
         a, b = (lookup[i].rect for i in pair)
         painter.setPen(QPen(QColor(colors[palette.get(pair, offset) % len(colors)]), 3))
         painter.drawLine(int(a[0]+a[2]/2), int(a[1]+a[3]/2), int(b[0]+b[2]/2), int(b[1]+b[3]/2))
+
+
+class PriorityList(QListWidget):
+    labels = {'stock': '保有マスの牌', 'height': '段数の高い牌', 'near': '2枚が近いペア'}
+
+    def __init__(self, ranks):
+        super().__init__()
+        self.setAccessibleName('ペアの優先順位')
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setAlternatingRowColors(True)
+        self.load_ranks(ranks)
+        self.setFixedHeight(sum(self.sizeHintForRow(i) for i in range(self.count())) + 2*self.frameWidth()+4)
+
+    def load_ranks(self, ranks):
+        self.clear()
+        enabled = sorted((key for key in self.labels if ranks.get(key, 0)>0), key=ranks.get)
+        disabled = [key for key in dict.fromkeys([*ranks, *self.labels])
+                    if key in self.labels and key not in enabled]
+        for key in [*enabled, 'off', *disabled]:
+            item = QListWidgetItem(self.labels.get(key, '── ここから下は OFF ──'))
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
+            if key == 'off':
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+            self.addItem(item)
+        self.setCurrentRow(0)
+
+    def ranks(self):
+        ranks = {}
+        enabled = True
+        for row in range(self.count()):
+            key = self.item(row).data(Qt.ItemDataRole.UserRole)
+            if key == 'off':
+                enabled = False
+            else:
+                ranks[key] = row+1 if enabled else 0
+        return ranks
+
+    def move_current(self, delta):
+        row = self.currentRow()
+        if row >= 0 and 0 <= row+delta < self.count():
+            self.insertItem(row+delta, self.takeItem(row))
+            self.setCurrentRow(row+delta)
 
 
 class PairNotice:
@@ -373,6 +446,11 @@ class MainWindow(QMainWindow):
         self.last_debug = None
         self.source = 'file'
         self.last_geometry = None
+        self.batch_reference = self.batch_result = None
+        self.batch_slots = None
+        self.batch_timer_pending = False
+        self.pending_pair_click = False
+        self.key_snapshot = None
         self.preview_deadline = 0.0
         self.validated_frame = False
         self.overlay = Overlay()
@@ -485,6 +563,10 @@ class MainWindow(QMainWindow):
         self.follow = QTimer(self)
         self.follow.timeout.connect(self.follow_target)
         self.follow.start(80)
+        self.number_keys_down = set()
+        self.number_timer = QTimer(self)
+        self.number_timer.timeout.connect(self.poll_pair_keys)
+        self.number_timer.start(25)
         QShortcut(QKeySequence('Ctrl+Right'), self, activated=self.next_pair)
         QShortcut(QKeySequence('Ctrl+Space'), self, activated=self.pause)
 
@@ -501,6 +583,11 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, '処理できません', str(exc))
 
     def invalidate(self, clear=False):
+        self.batch_reference = self.batch_result = None
+        self.batch_slots = None
+        self.batch_timer_pending = False
+        self.pending_pair_click = False
+        self.key_snapshot = None
         self.canvas.notice.phase = 'idle'
         self.canvas.update()
         self.clear_pair_preview()
@@ -630,23 +717,31 @@ class MainWindow(QMainWindow):
         tabs = QTabWidget()
         box.addWidget(tabs, 1)
 
-        def settings_page(title):
+        def settings_page(title, compact=False):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             page = QWidget()
-            layout = QFormLayout(page)
+            if compact:
+                column = QVBoxLayout(page)
+                layout = QFormLayout()
+                column.addLayout(layout)
+                column.addStretch(1)
+            else:
+                layout = QFormLayout(page)
             layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
             scroll.setWidget(page)
             tabs.addTab(scroll, title)
             return layout
 
-        pairs = settings_page('ペア')
+        pairs = settings_page('ペア', compact=True)
         notices = settings_page('案内表示')
         recognition = settings_page('認識・盤面')
         general = settings_page('一般')
         general.addRow('アプリのバージョン', QLabel(__version__))
         fields = {}
         specs = [('pair_count', '同時表示するペア数（組）', 1, 99, 0),
+                 ('pair_click_interval', '1枚目から2枚目のクリック間隔（秒）', 0, 10, 2),
+                 ('batch_pair_interval', '0キーの連続取得間隔（秒）', 0, 60, 2),
                  ('initial_width', '起動時の幅（px）', 760, 16384, 0),
                  ('initial_height', '起動時の高さ（px）', 360, 16384, 0),
                  ('tile_width', '牌の表面の幅', 8, 4000, 2),
@@ -664,11 +759,11 @@ class MainWindow(QMainWindow):
             field.setRange(low, high)
             if decimals:
                 field.setDecimals(decimals)
-                field.setSingleStep(.01 if high == 1 else 1)
+                field.setSingleStep(.01 if high == 1 or key in ('pair_click_interval', 'batch_pair_interval') else 1)
             field.setValue(getattr(self.settings, key))
             fields[key] = field
             target = recognition
-            if key == 'pair_count':
+            if key in ('pair_count', 'pair_click_interval', 'batch_pair_interval'):
                 target = pairs
             elif key in ('initial_width', 'initial_height'):
                 target = general
@@ -688,22 +783,20 @@ class MainWindow(QMainWindow):
         notices.addRow('画像認識中の表示文', recognizing)
         notices.addRow('ペア検索中の表示文', searching)
         notices.addRow('案内の文字サイズ', font_size)
-        stock = QCheckBox('保有マスの牌を優先')
-        height = QCheckBox('段数の高い牌を優先')
-        stock.setChecked(self.settings.prioritize_stock)
-        height.setChecked(self.settings.prioritize_height)
-        pairs.addRow(stock)
-        pairs.addRow(height)
-        priority = QComboBox()
-        def update_priority_order():
-            priority.setEnabled(stock.isChecked() and height.isChecked())
-        stock.toggled.connect(update_priority_order)
-        height.toggled.connect(update_priority_order)
-        update_priority_order()
-        priority.addItem('保有マス → 高い段', 'stock')
-        priority.addItem('高い段 → 保有マス', 'height')
-        priority.setCurrentIndex(max(0,priority.findData(self.settings.pair_priority)))
-        pairs.addRow('ペアの優先順位', priority)
+        disjoint = QCheckBox('1枚の牌を複数のペアに使わない')
+        disjoint.setChecked(self.settings.disjoint_pairs)
+        pairs.addRow(disjoint)
+        priorities = PriorityList(effective_pair_ranks(self.settings))
+        pairs.addRow(QLabel('優先順位（上から順に適用・ドラッグで並べ替え）'))
+        pairs.addRow(priorities)
+        moves = QHBoxLayout()
+        for label, delta in [('上へ', -1), ('下へ', 1)]:
+            button = QPushButton(label)
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda checked=False, step=delta: priorities.move_current(step))
+            moves.addWidget(button)
+        moves.addStretch()
+        pairs.addRow(moves)
         debug_mode = QCheckBox('デバッグモード')
         debug_mode.setChecked(self.settings.debug_mode)
         general.addRow(debug_mode)
@@ -747,9 +840,8 @@ class MainWindow(QMainWindow):
                 if page.isAncestorOf(field):
                     field.setValue(getattr(defaults, key))
             if page is pairs.parentWidget():
-                stock.setChecked(defaults.prioritize_stock)
-                height.setChecked(defaults.prioritize_height)
-                priority.setCurrentIndex(priority.findData(defaults.pair_priority))
+                disjoint.setChecked(defaults.disjoint_pairs)
+                priorities.load_ranks(effective_pair_ranks(defaults))
             elif page is notices.parentWidget():
                 notice_text.setText(defaults.no_pair_text)
                 idle_text.setText(defaults.idle_text)
@@ -785,9 +877,8 @@ class MainWindow(QMainWindow):
             candidate.searching_text = searching.text().strip()
             candidate.notice_font_size = font_size.value()
             candidate.no_pair_text = notice_text.text().strip()
-            candidate.prioritize_stock = stock.isChecked()
-            candidate.prioritize_height = height.isChecked()
-            candidate.pair_priority = priority.currentData()
+            candidate.disjoint_pairs = disjoint.isChecked()
+            candidate.pair_ranks = priorities.ranks()
             candidate.debug_mode = debug_mode.isChecked()
             candidate.remember_size = remember.isChecked()
             candidate.flat_board = flat.isChecked()
@@ -808,9 +899,10 @@ class MainWindow(QMainWindow):
             self.canvas.notice.configure(candidate)
             self.canvas.update()
             self.overlay.update()
-            previous.prioritize_stock = candidate.prioritize_stock
-            previous.prioritize_height = candidate.prioritize_height
-            previous.pair_priority = candidate.pair_priority
+            previous.disjoint_pairs = candidate.disjoint_pairs
+            previous.pair_ranks = candidate.pair_ranks
+            previous.batch_pair_interval = candidate.batch_pair_interval
+            previous.pair_click_interval = candidate.pair_click_interval
             previous.pair_count = candidate.pair_count
             previous.debug_mode = candidate.debug_mode
             self.quick_button.setVisible(candidate.debug_mode)
@@ -818,6 +910,8 @@ class MainWindow(QMainWindow):
             self.gate.settings = candidate
             if previous == candidate and self.result is not None:
                 from .core import prioritize_pairs
+                if hasattr(self.result, 'pinned_slots'):
+                    del self.result.pinned_slots
                 prioritize_pairs(self.result, candidate)
                 self.canvas.pair = 0
                 self.show_result()
@@ -915,7 +1009,7 @@ class MainWindow(QMainWindow):
             self.recognize()
 
     def tick(self):
-        if self.running and self.hwnd and active(self.hwnd) and not self.busy:
+        if self.batch_slots is None and self.running and self.hwnd and active(self.hwnd) and not self.busy:
             self.submit_capture()
 
     def clear_pair_preview(self):
@@ -926,6 +1020,21 @@ class MainWindow(QMainWindow):
             self.canvas.update()
 
     def update_pair_preview(self):
+        if self.key_snapshot is not None:
+            reference, preview = self.key_snapshot
+            if reference.shape == self.image.shape:
+                present = set()
+                for tile in preview.tiles:
+                    x,y,w,h = map(round,tile.rect)
+                    if same_face_detail(reference[y:y+h,x:x+w], self.image[y:y+h,x:x+w]):
+                        present.add(tile.index)
+                preview.pinned_slots = {k:p for k,p in preview.pinned_slots.items() if present.issuperset(p)}
+                preview.pairs = list(preview.pinned_slots.values())
+                self.overlay.result = self.canvas.result = preview
+                self.canvas.update()
+                self.overlay.update()
+                return
+            self.key_snapshot = None
         # Display-only snapshot: provisional lines never become playable results.
         if self.result is not None and self.last_debug and self.last_debug[1] is self.result:
             first = self.canvas.pair
@@ -1026,7 +1135,7 @@ class MainWindow(QMainWindow):
             self.canvas.notice.phase = 'idle'
             self.validated_frame = False
             self.update_pair_preview()
-            if not self.preview_deadline:
+            if not self.preview_deadline and self.key_snapshot is None:
                 self.overlay.result = self.canvas.result = None
             self.result = None
             self.table.setRowCount(0)
@@ -1082,6 +1191,12 @@ class MainWindow(QMainWindow):
             return
         self.canvas.notice.phase = None
         self.preview_deadline = 0.0
+        if self.key_snapshot is not None:
+            _, previous = self.key_snapshot
+            survivors = reconcile_slots(previous, result)
+            if survivors:
+                result.pinned_slots = survivors
+            self.key_snapshot = None
         self.result = result
         if self.settings.auto_register:
             registered = {entry['id'] for entry in self.settings.templates}
@@ -1203,8 +1318,164 @@ class MainWindow(QMainWindow):
         self.canvas.update()
         self.overlay.update()
 
+    def poll_pair_keys(self):
+        from .capture import pressed_pair_numbers
+        if self.source != 'live' or not self.running or not active(self.hwnd):
+            self.number_keys_down = None
+            if self.batch_slots is not None:
+                self.invalidate(True)
+            return
+        down = pressed_pair_numbers()
+        new = down - self.number_keys_down if self.number_keys_down is not None else set()
+        self.number_keys_down = down
+        if len(new) == 1 and self.batch_slots is None:
+            number = new.pop()
+            if number:
+                self.safe(lambda: self.take_displayed_pair(number))
+            else:
+                self.safe(self.start_pair_batch)
+
+    def start_pair_batch(self):
+        result = self.overlay.result
+        if (result is None or self.pending_pair_click or self.batch_slots is not None
+                or not self.running or not active(self.hwnd)
+                or (not self.validated_frame and self.key_snapshot is None)):
+            return
+        slots = displayed_slots(result, self.canvas.pair, self.settings.pair_count)
+        if not slots:
+            return
+        source = self.key_snapshot or self.last_debug
+        if not source or source[1] is not result or self.frame is None:
+            return
+        reference = source[0].copy()
+        ids = {index for pair in slots.values() for index in pair}
+        snapshot = Result([copy.deepcopy(t) for t in result.tiles if t.index in ids], list(slots.values()))
+        self.batch_slots = dict(sorted(slots.items()))
+        self.batch_reference = reference
+        self.batch_result = snapshot
+        self.generation += 1  # Ignore an in-flight capture of the previous board.
+        self.run_pair_batch()
+
+    def run_pair_batch(self):
+        try:
+            while self.batch_slots and self.running and active(self.hwnd):
+                slot = next(iter(self.batch_slots))
+                slots = self.batch_slots.copy()
+                selected = self.batch_slots.pop(slot)
+                self.batch_started = time.monotonic()
+                if self.click_snapshot_pair(self.batch_reference, self.batch_result, slots, selected):
+                    return
+        finally:
+            if not self.pending_pair_click and not getattr(self, 'batch_timer_pending', False):
+                self.batch_slots = None
+                self.batch_reference = self.batch_result = None
+
+    def schedule_batch_pair(self):
+        if not self.batch_slots:
+            self.batch_reference = self.batch_result = None
+            self.batch_slots = None
+            return
+        token = self.generation
+        wait_ms = max(0, round((self.settings.batch_pair_interval - (time.monotonic()-self.batch_started))*1000))
+        self.batch_timer_pending = True
+        def resume():
+            if token == self.generation:
+                self.batch_timer_pending = False
+                self.safe(self.run_pair_batch)
+        QTimer.singleShot(wait_ms, self, resume)
+
+    def take_displayed_pair(self, number):
+        if self.pending_pair_click or not self.running or not active(self.hwnd) or self.frame is None:
+            return
+        if self.key_snapshot is not None:
+            reference, result = self.key_snapshot
+        else:
+            result = self.result
+            if not self.validated_frame or result is None or not self.last_debug or self.last_debug[1] is not result:
+                return
+            reference = self.last_debug[0]
+        if self.overlay.result is not result:
+            return
+        slots = displayed_slots(result, self.canvas.pair, self.settings.pair_count)
+        selected = slots.get(number-1)
+        if selected is None:
+            return
+        return self.click_snapshot_pair(reference, result, slots, selected)
+
+    def click_snapshot_pair(self, reference, result, slots, selected):
+        from .capture import click_pair
+        if self.frame is None or self.pending_pair_click or not self.running or not active(self.hwnd):
+            return
+        frame = self.provider.capture(self.hwnd, self.settings.roi)
+        if frame.client_size != self.frame.client_size or reference.shape != frame.image.shape:
+            return
+        tiles = {t.index: t for t in result.tiles}
+        centers = []
+        for index in selected:
+            x,y,w,h = map(round,tiles[index].rect)
+            if not same_face_detail(reference[y:y+h,x:x+w], frame.image[y:y+h,x:x+w]):
+                return
+            centers.append((frame.screen_rect[0]+x+w//2, frame.screen_rect[1]+y+h//2))
+        delay_ms = round(self.settings.pair_click_interval * 1000)
+        if delay_ms:
+            if not click_pair(self.hwnd, centers[:1], int(self.overlay.winId())):
+                return
+            self.pending_pair_click = True
+            token, hwnd = self.generation, self.hwnd
+            x,y,w,h = map(round, tiles[selected[1]].rect)
+
+            def finish():
+                if token != self.generation:
+                    return
+                self.pending_pair_click = False
+                if not self.running or self.hwnd != hwnd or not active(hwnd):
+                    return
+                latest = self.provider.capture(hwnd, self.settings.roi)
+                if latest.client_size != frame.client_size or latest.image.shape != reference.shape:
+                    return
+                if not same_face_detail(reference[y:y+h,x:x+w], latest.image[y:y+h,x:x+w]):
+                    return
+                center = (latest.screen_rect[0]+x+w//2, latest.screen_rect[1]+y+h//2)
+                if click_pair(hwnd, [center], int(self.overlay.winId())):
+                    self.finish_pair_click(reference, result, slots, selected)
+
+            def finish_or_stop():
+                try:
+                    finish()
+                finally:
+                    if token == self.generation:
+                        self.batch_reference = self.batch_result = None
+                        self.batch_slots = None
+            QTimer.singleShot(delay_ms, self, lambda: self.safe(finish_or_stop))
+            return True
+        if click_pair(self.hwnd, centers, int(self.overlay.winId())):
+            self.finish_pair_click(reference, result, slots, selected)
+            return True
+
+    def finish_pair_click(self, reference, result, slots, selected):
+        remaining = {slot:p for slot,p in slots.items() if set(selected).isdisjoint(p)}
+        if self.batch_slots is not None:
+            self.batch_slots = {slot:p for slot,p in self.batch_slots.items() if set(selected).isdisjoint(p)}
+        preview = Result(result.tiles, list(remaining.values()))
+        preview.pinned_slots = remaining
+        self.key_snapshot = (reference, preview)
+        self.generation += 1
+        self.gate.reset()
+        self.preview_deadline = 0.
+        self.validated_frame = False
+        self.result = None
+        self.canvas.notice.phase = 'idle'
+        self.overlay.result = self.canvas.result = preview
+        self.canvas.update()
+        self.overlay.update()
+        self.table.setRowCount(0)
+        self.schedule_batch_pair()
+
     def next_pair(self):
         if self.result and self.result.pairs:
+            if hasattr(self.result, 'pinned_slots'):
+                del self.result.pinned_slots
+                self.canvas.pair = -self.settings.pair_count
             next_start = self.canvas.pair + self.settings.pair_count
             self.canvas.pair = next_start if next_start < len(self.result.pairs) else 0
             self.display_options()
@@ -1298,6 +1569,7 @@ class MainWindow(QMainWindow):
             for tile in self.result.tiles:
                 tile.access_confirmed = False
                 tile.auto_access, tile.auto_reason, tile.visual = 'unknown', '', {}
+            self.result.candidate_pairs = []
             self.result.pairs = []
             self.result.certified = False
             self.canvas.update()

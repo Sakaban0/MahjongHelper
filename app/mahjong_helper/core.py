@@ -52,6 +52,7 @@ class Settings:
     prioritize_stock: bool = True
     prioritize_height: bool = True
     pair_priority: str = 'stock'
+    pair_ranks: dict | None = None
     no_pair_text: str = '取れるペアが見つかりません'
     idle_text: str = '待機中'
     recognizing_text: str = '画像認識中'
@@ -59,7 +60,10 @@ class Settings:
     searching_text: str = 'ペアを探しています'
     notice_font_size: int = 18
     no_pair_position: list = field(default_factory=lambda: [.02, .02])
+    disjoint_pairs: bool = False
     pair_count: int = 1
+    pair_click_interval: float = 0.01
+    batch_pair_interval: float = 0.5
     initial_width: int = 1250
     initial_height: int = 900
     debug_mode: bool = False
@@ -82,6 +86,10 @@ class Settings:
             x,y,w,h = region
             if min(x,y)<0 or min(w,h)<=0 or max(x+w,y+h)>1.00001:
                 raise ValueError('領域は盤面画像内で指定してください')
+        if not 0 <= self.batch_pair_interval <= 60:
+            raise ValueError('連続取得のペア間隔は0〜60秒です')
+        if not 0 <= self.pair_click_interval <= 10:
+            raise ValueError('ペアのクリック間隔は0〜10秒です')
         if type(self.pair_count) is not int or not 1 <= self.pair_count <= 99:
             raise ValueError("同時表示するペア数は1〜99組で指定してください")
         if not all(math.isfinite(v) for v in (self.tile_width, self.tile_height, self.layer_dx,
@@ -528,6 +536,11 @@ class Recognizer:
                 from dataclasses import replace
                 settings = replace(settings, tile_width=size[0], tile_height=size[1])
                 rects = surfaces(image, settings)
+        if theme == 'jade':
+            # Require several full faces before using their scale to reject slivers.
+            tw, th = settings.tile_width, settings.tile_height
+            if sum(.87*tw <= w <= 1.15*tw and .87*th <= h <= 1.15*th for _,_,w,h in rects) >= 5:
+                rects = [r for r in rects if r[2] >= .65*tw or r[3] >= .65*th]
         for index, rect in enumerate(rects, 1):
             x, y, w, h = rect
             pattern, score, second = self.classify(image[y:y+h, x:x+w])
@@ -750,11 +763,23 @@ def evaluate(result, settings, groups=None, certified=False):
         if stock_match or groups.get(a.pattern, a.visual.get('match_group', a.pattern)) == groups.get(b.pattern, b.visual.get('match_group', b.pattern)):
             result.pairs.append((a.index, b.index))
 
+    result.candidate_pairs = result.pairs.copy()
     prioritize_pairs(result, settings)
+
+
+def effective_pair_ranks(settings):
+    if settings.pair_ranks is not None:
+        return settings.pair_ranks
+    stock_first = settings.pair_priority != 'height'
+    return {'stock': (1 if stock_first else 2) if settings.prioritize_stock else 0,
+            'height': (2 if stock_first else 1) if settings.prioritize_height else 0,
+            'near': 0}
 
 
 def prioritize_pairs(result, settings):
     """Prefer the highest removable tile, then its partner. Keep ties stable."""
+    if hasattr(result, 'candidate_pairs'):
+        result.pairs = result.candidate_pairs.copy()
     if len(result.pairs) < 2:
         return
     stock_ids = {t.index for t in result.tiles if t.visual.get("stock")}
@@ -763,19 +788,29 @@ def prioritize_pairs(result, settings):
         level = tile.level if tile.level is not None else tile.visual.get('estimated_layer')
         levels[tile.index] = level if level is not None else -1
 
+    ranks = effective_pair_ranks(settings)
+    criteria = sorted((key for key in ('stock','height','near') if ranks.get(key, 0)>0),
+                      key=ranks.get)
+    centers = {t.index: (x+w/2, y+h/2) for t in result.tiles for x,y,w,h in [t.rect]}
+
     def priority(pair):
         first, second = (levels[index] for index in pair)
-        stock = sum(i in stock_ids for i in pair)
-        heights = (max(first,second), min(first,second))
-        stock_rank = (stock,) if settings.prioritize_stock else ()
-        height_rank = heights if settings.prioritize_height else ()
-        if settings.pair_priority == 'height':
-            return height_rank + stock_rank
-        return stock_rank + height_rank
+        values = {'height': (max(first,second), min(first,second)),
+                  'stock': (sum(i in stock_ids for i in pair),),
+                  'near': (-math.dist(centers[pair[0]], centers[pair[1]]),)}
+        return tuple(values[key] for key in criteria)
 
     positions = {t.index: (t.board_y, t.board_x, t.index) for t in result.tiles}
     result.pairs.sort(key=lambda pair: tuple(sorted(positions[i] for i in pair)))
     result.pairs.sort(key=priority, reverse=True)
+    if settings.disjoint_pairs:
+        used = set()
+        selected = []
+        for pair in result.pairs:
+            if used.isdisjoint(pair):
+                selected.append(pair)
+                used.update(pair)
+        result.pairs = selected
 
 
 def pair_status(result):
