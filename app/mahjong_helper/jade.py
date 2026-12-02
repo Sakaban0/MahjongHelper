@@ -62,6 +62,19 @@ def circle_count(crop):
         if len(middle)==1 and 17<=middle[0]<=30:
             return '五筒'
 
+    # In this set the higher-numbered circles form red, blue and green columns.
+    def column(mask, x, rows):
+        _, _, stats, points = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+        ys = sorted(py for (_,_,w,h,area),(px,py) in zip(stats[1:],points[1:])
+                    if abs(px-x)<=4 and 7<=w<=15 and 7<=h<=15 and area>=28)
+        return len(ys)==len(rows) and all(abs(a-b)<=4 for a,b in zip(ys,rows))
+    outer = (14,30,46)
+    if column(red,11,outer) and column(green,37,outer):
+        if column(blue,24,outer):
+            return '九筒'
+        if column(blue,24,(22,38)):
+            return '八筒'
+
 
 def expand_stock_face(image, tile, stock_mask):
     """A circular pip can supply the detection rectangle instead of the paper."""
@@ -127,6 +140,7 @@ def recover_shaded_faces(image, result):
             continue
         tile = Tile(len(result.tiles)+1, (x,y,w,h), name, score, rival, x/w, y/h)
         tile.auto_access = 'unknown'
+        tile.visual['recovered_face'] = True
         tile.auto_reason = '影のある牌面を同柄から復元。上の牌との重なりを確認できず保留'
         result.tiles.append(tile)
 
@@ -162,6 +176,68 @@ def exposed_front_face(image, tile, tiles):
                 np.mean(top[-margin:] > 235) > .90)
 
 
+def check_side_evidence(image, tile, tiles):
+    """Distinguish exposed felt beyond a pile from paper on its side."""
+    x,y,w,h = map(round,tile.rect)
+    if not tile.pattern or w<20 or h<24:
+        return
+    def sample(x0,x1,y0,y1):
+        left,right = x+round(x0*w), x+round(x1*w)
+        top,bottom = y+round(y0*h), y+round(y1*h)
+        if left<0 or top<0 or right>image.shape[1] or bottom>image.shape[0]:
+            return None
+        return image[top:bottom,left:right]
+    def felt(patch):
+        if patch is None or not patch.size:
+            return False
+        b,g,r = patch.astype(float).transpose(2,0,1)
+        return np.mean((g>b+20)&(g>r+22))>.92
+    def paper(patch):
+        return patch is not None and np.mean(patch.min(axis=2)>205)>.55
+
+    blocked = []
+    exposed = []
+    for direction in (-1,1):
+        near = sample(-.32,-.10,.25,.75) if direction<0 else sample(1.10,1.32,.25,.75)
+        edge = sample(-.12,-.02,.25,.75) if direction<0 else sample(1.02,1.12,.25,.75)
+        far = sample(-.79,-.59,.25,.75) if direction<0 else sample(1.59,1.79,.25,.75)
+        # A tall amber side can extend several bevel widths before the felt.
+        open_side = felt(near) or (felt(far) and not paper(near) and not paper(edge))
+        exposed.append(open_side)
+        adjacent = any(abs((a+c-x) if direction<0 else (a-x-w))<.30*w and
+                       abs(b-y)<.30*h and .72*h<d<1.3*h for other in tiles
+                       if other is not tile for a,b,c,d in [other.rect])
+        blocked.append(not open_side and (paper(edge) or (adjacent and (paper(near) or paper(far)))))
+
+    if all(blocked) and tile.auto_access=='free':
+        tile.auto_access='unknown'
+        tile.auto_reason='左右に隣牌の牌面が続くため保留'
+    if tile.auto_access=='free' or not any(exposed):
+        return
+    v=tile.visual
+    if v.get('recovered_face'):
+        # A recovered outer corner must open to felt both sideways and vertically.
+        if not (felt(sample(.2,.8,-.20,-.04)) or felt(sample(.2,.8,1.04,1.20))):
+            return
+    else:
+        neighbors = [other for other in tiles if other is not tile and
+                     min(x+w,other.rect[0]+other.rect[2])>max(x,other.rect[0]) and
+                     min(y+h,other.rect[1]+other.rect[3])>max(y,other.rect[1])]
+        if len(neighbors)!=1 or min(v.get('rim') or [0])<.96:
+            return
+        a,b,c,d=neighbors[0].rect
+        ow=min(x+w,a+c)-max(x,a)
+        oh=min(y+h,b+d)-max(y,b)
+        if not ((ow<.17*w and oh>.65*h) or (oh<.19*h and ow>.65*w)):
+            return
+        rim = [sample(.2,.8,.05,.09),sample(.2,.8,.90,.95),
+               sample(.05,.10,.2,.8),sample(.90,.95,.2,.8)]
+        if any(p is None or np.mean(p.min(axis=2)>235)<.75 for p in rim):
+            return
+    tile.auto_access='free'
+    tile.auto_reason='外側の卓と露出した牌面の縁を確認'
+
+
 def verify_faces(image, tiles):
     for tile in tiles:
         x,y,w,h = map(round,tile.rect)
@@ -171,6 +247,7 @@ def verify_faces(image, tiles):
         if exposed_front_face(image, tile, tiles):
             tile.auto_access = 'free'
             tile.auto_reason = '左右の背景と、奥の牌の手前に続く明るい上縁を確認'
+        check_side_evidence(image, tile, tiles)
         if tile.auto_access != 'free':
             continue
         # Half-row neighbours can block either side even without a fitted slot.
@@ -205,6 +282,26 @@ def classify(crop):
     if names[best] != '白' and strength > .88 and strength - rival > .04:
         return (str(names[best]), min(1., strength), rival), True
     return None, strength > .65
+
+
+def crosses_face_junction(crop):
+    """Two stacked face corners form a gutter ending at a vertical bevel."""
+    gray = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (64, 80),
+                      interpolation=cv2.INTER_AREA).astype(np.int16)
+    for face in (gray, gray[:, ::-1]):
+        for edge in range(17, 48):
+            # Bright paper on one side, a sustained bevel shadow on the other.
+            contrast = face[:, edge+3] - face[:, edge-4]
+            for row in np.flatnonzero((contrast[22:59] > 35)) + 22:
+                if np.mean(contrast[row-11:row+12] > 35) < .8:
+                    continue
+                span = slice(edge+6, min(63, edge+24))
+                above, below = face[row-5, span], face[row+5, span]
+                gutter = face[row, span]
+                if np.mean((np.minimum(above, below) > 200) &
+                           (np.minimum(above, below) - gutter > 14)) >= .8:
+                    return True
+    return False
 
 
 def read_jade(image,result,settings):
@@ -271,6 +368,8 @@ def read_jade(image,result,settings):
             nearby=[o for o in result.tiles if abs(o.rect[0]+o.rect[2]/2-u-w/2)<w*.28
                     and abs(o.rect[1]+o.rect[3]/2-v-h/2)<h*.28]
             if len(nearby)>1 or (nearby and nearby[0].index in used):
+                continue
+            if not nearby and name == '白' and crosses_face_junction(image[v:v+h, u:u+w]):
                 continue
             t=nearby[0] if nearby else Tile(len(result.tiles)+1,rect,board_x=u/w,board_y=v/h)
             if not nearby:

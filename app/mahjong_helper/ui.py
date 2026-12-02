@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QShortcut, QK
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, QPushButton,
     QVBoxLayout, QHBoxLayout, QMenu, QFileDialog, QMessageBox, QTableWidget, QTableWidgetItem,
     QListWidget, QListWidgetItem, QAbstractItemView, QSplitter, QScrollArea, QTabWidget, QComboBox, QCheckBox, QDialog,
-    QDialogButtonBox, QFormLayout, QDoubleSpinBox, QSpinBox, QLineEdit)
+    QDialogButtonBox, QFormLayout, QDoubleSpinBox, QSpinBox, QLineEdit, QInputDialog)
 
 from . import __version__
 from .core import (Settings, Recognizer, Tile, Result, effective_pair_ranks, StabilityGate, read_image,
@@ -210,6 +210,51 @@ class BoardScrollArea(QScrollArea):
         event.accept()
 
 
+REVIEW_MARKS = {'取れる': '★', '取れない': '☆', '検出がおかしい': '×'}
+
+
+def paint_review_marks(painter, result, marks, layers):
+    if not (marks or layers) or result is None:
+        return
+    painter.save()
+    for tile in result.tiles:
+        label = REVIEW_MARKS.get(marks.get(tile.index), '')
+        if tile.index in layers:
+            label = f'{label} {layers[tile.index]}段'.strip()
+        if not label:
+            continue
+        x, y, w, h = tile.rect
+        size = min(w, h, max(14, round(min(w, h) * .32)))
+        painter.setPen(QColor('black'))
+        font = painter.font()
+        font.setPixelSize(max(1, int(size * .85)))
+        painter.setFont(font)
+        width = painter.fontMetrics().horizontalAdvance(label) + 4
+        if width > w - 2:
+            font.setPixelSize(max(1, int(font.pixelSize() * (w-2) / width)))
+            painter.setFont(font)
+            width = painter.fontMetrics().horizontalAdvance(label) + 4
+        width = min(w-2, max(size, width))
+        box = QRectF(x+w-width-1, y+1, width, size)
+        painter.fillRect(box, QColor('white'))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
+    painter.restore()
+
+
+class ReviewMenu(QMenu):
+    def keyPressEvent(self, event):
+        root = self.parentWidget() if isinstance(self.parentWidget(), ReviewMenu) else self
+        if (Qt.Key.Key_1 <= event.key() <= Qt.Key.Key_9
+                and not (event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier)
+                and root.layers_enabled):
+            root.digit_layer = event.key() - Qt.Key.Key_0
+            self.close()
+            if root is not self:
+                root.close()
+            return
+        super().keyPressEvent(event)
+
+
 class Canvas(QWidget):
     notice_moved = Signal()
     selected = Signal(tuple)
@@ -233,10 +278,16 @@ class Canvas(QWidget):
         self.region_drag = False
         self.drag_start = self.drag_end = None
         self.selected_tile = None
+        self.review_enabled = False
+        self.review_snapshot = None
+        self.review_marks = {}
+        self.review_layers = {}
         self.setMinimumSize(500, 300)
 
     def set_image(self, image):
         self.image = image
+        if self.review_snapshot is not None:
+            image = self.review_snapshot[0]
         self.scale = self.zoom * min(1., 1000/image.shape[1], 650/image.shape[0])
         self.setFixedSize(round(image.shape[1]*self.scale), round(image.shape[0]*self.scale))
         self.update()
@@ -244,6 +295,13 @@ class Canvas(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor('#17232a'))
+        if self.review_snapshot is not None:
+            image, result, pair, count = self.review_snapshot
+            painter.scale(self.scale, self.scale)
+            painter.drawPixmap(0, 0, pixmap(image))
+            paint_hints(painter, result, pair, True, labels=True, pair_count=count)
+            paint_review_marks(painter, result, self.review_marks, self.review_layers)
+            return
         if self.image is None:
             painter.setPen(QColor('white'))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, '対象ウィンドウを選択してください')
@@ -269,6 +327,8 @@ class Canvas(QWidget):
             self.notice.paint(painter, self.image.shape[1], self.image.shape[0])
 
     def mousePressEvent(self, event):
+        if self.review_snapshot is not None:
+            return
         if self.image is not None and event.button() == Qt.MouseButton.LeftButton:
             self.drag_start = (event.position().x()/self.scale, event.position().y()/self.scale)
             if self.notice and self.notice.text and self.debug and not self.region_drag:
@@ -324,16 +384,88 @@ class Canvas(QWidget):
             self.selected.emit((x, y, right-x, bottom-y))
         self.update()
 
+    def tile_at(self, result, x, y):
+        candidates = [t for t in result.tiles if QRectF(*t.rect).contains(x, y)] if result else []
+        return min(candidates, key=lambda t: t.rect[2]*t.rect[3], default=None)
+
+    def clear_review(self):
+        self.review_marks.clear()
+        self.review_layers.clear()
+        self.review_snapshot = None
+        if self.image is not None:
+            self.set_image(self.image)
+        self.update()
+
+    def contextMenuEvent(self, event):
+        if not self.review_enabled or self.region_drag:
+            return
+        snapshot = self.review_snapshot
+        if snapshot is None:
+            if self.image is None or self.result is None or not self.debug:
+                return
+            snapshot = (self.image, self.result, self.pair, self.pair_count)
+        tile = self.tile_at(snapshot[1], event.pos().x()/self.scale, event.pos().y()/self.scale)
+        if tile is None:
+            return
+        if self.review_snapshot is None:
+            snapshot = (snapshot[0].copy(), copy.deepcopy(snapshot[1]), *snapshot[2:])
+        menu = ReviewMenu(self)
+        menu.digit_layer = None
+        actions = {menu.addAction(label): label for label in REVIEW_MARKS}
+        index = tile.index
+        layers = ReviewMenu('本来の段数（数字キー1〜9）', menu)
+        menu.addMenu(layers)
+        menu.layers_enabled = self.review_marks.get(index) != '検出がおかしい'
+        layers.setEnabled(menu.layers_enabled)
+        current = self.review_layers.get(index)
+        layer_actions = {}
+        for level in sorted(set(range(1, 6)) | ({current} if current else set())):
+            action = layers.addAction('1段目（最下段）' if level == 1 else f'{level}段目')
+            action.setCheckable(True)
+            action.setChecked(current == level)
+            layer_actions[action] = level
+        other = layers.addAction('その他の段数…')
+        layers.addSeparator()
+        remove_layer = layers.addAction('段数指定を取り消す')
+        remove_layer.setEnabled(current is not None)
+        remove = menu.addAction('この牌の指定をすべて取り消す')
+        remove.setEnabled(index in self.review_marks or current is not None)
+        choice = menu.exec(event.globalPos())
+        if menu.digit_layer is not None:
+            self.review_layers[index] = menu.digit_layer
+        elif choice in actions:
+            self.review_marks[index] = actions[choice]
+            if actions[choice] == '検出がおかしい':
+                self.review_layers.pop(index, None)
+        elif choice in layer_actions:
+            self.review_layers[index] = layer_actions[choice]
+        elif choice == other:
+            level, ok = QInputDialog.getInt(self, '本来の段数', '段数（最下段は1）', current or 6, 1)
+            if ok:
+                self.review_layers[index] = level
+        elif choice in (remove, remove_layer):
+            self.review_layers.pop(index, None)
+            if choice == remove:
+                self.review_marks.pop(index, None)
+        if self.review_marks or self.review_layers:
+            self.review_snapshot = snapshot
+            self.set_image(self.image if self.image is not None else snapshot[0])
+        elif self.review_snapshot is not None:
+            self.clear_review()
+        menu.deleteLater()
+        self.update()
+
     def pick_at(self, x, y):
-        candidates = [t for t in self.result.tiles if QRectF(*t.rect).contains(x, y)] if self.result else []
-        if candidates:
-            tile = min(candidates, key=lambda t: t.rect[2]*t.rect[3])
+        tile = self.tile_at(self.result, x, y)
+        if tile:
             self.selected_tile = tile.index
             self.tile_picked.emit(tile.index)
             return tile.index
         return None
 
     def mouseDoubleClickEvent(self, event):
+        if self.review_snapshot is not None:
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             picked = self.pick_at(event.position().x()/self.scale, event.position().y()/self.scale)
             self.drag_start = self.drag_end = None
@@ -514,6 +646,7 @@ class MainWindow(QMainWindow):
         split = QSplitter(Qt.Orientation.Vertical)
         layout.addWidget(split, 1)
         self.canvas = Canvas()
+        self.canvas.review_enabled = self.settings.debug_mode
         self.canvas.notice = self.overlay.notice = PairNotice(self.settings)
         self.canvas.notice_moved.connect(self.save_notice_position)
         self.canvas.selected.connect(self.selection)
@@ -564,6 +697,9 @@ class MainWindow(QMainWindow):
         self.follow.timeout.connect(self.follow_target)
         self.follow.start(80)
         self.number_keys_down = set()
+        self.held_batch_result = None
+        self.zero_held = False
+        self.batch_started = float('-inf')
         self.number_timer = QTimer(self)
         self.number_timer.timeout.connect(self.poll_pair_keys)
         self.number_timer.start(25)
@@ -906,6 +1042,9 @@ class MainWindow(QMainWindow):
             previous.pair_count = candidate.pair_count
             previous.debug_mode = candidate.debug_mode
             self.quick_button.setVisible(candidate.debug_mode)
+            self.canvas.review_enabled = candidate.debug_mode
+            if not candidate.debug_mode:
+                self.canvas.clear_review()
             self.settings = candidate
             self.gate.settings = candidate
             if previous == candidate and self.result is not None:
@@ -1322,18 +1461,33 @@ class MainWindow(QMainWindow):
         from .capture import pressed_pair_numbers
         if self.source != 'live' or not self.running or not active(self.hwnd):
             self.number_keys_down = None
+            self.zero_held = False
+            self.held_batch_result = None
             if self.batch_slots is not None:
                 self.invalidate(True)
             return
         down = pressed_pair_numbers()
         new = down - self.number_keys_down if self.number_keys_down is not None else set()
         self.number_keys_down = down
+        if down != {0}:
+            self.zero_held = False
+            self.held_batch_result = None
+            if self.batch_slots is not None:
+                self.batch_slots.clear()
+                if not self.pending_pair_click:
+                    self.batch_slots = self.batch_reference = self.batch_result = None
+                    self.batch_timer_pending = False
+        elif 0 in new:
+            self.zero_held = True
+        if self.zero_held and self.batch_slots is None and not self.pending_pair_click:
+            if (self.overlay.result is not self.held_batch_result and
+                    time.monotonic() - self.batch_started >= self.settings.batch_pair_interval):
+                self.safe(self.start_pair_batch)
+            return
         if len(new) == 1 and self.batch_slots is None:
             number = new.pop()
             if number:
                 self.safe(lambda: self.take_displayed_pair(number))
-            else:
-                self.safe(self.start_pair_batch)
 
     def start_pair_batch(self):
         result = self.overlay.result
@@ -1347,6 +1501,7 @@ class MainWindow(QMainWindow):
         source = self.key_snapshot or self.last_debug
         if not source or source[1] is not result or self.frame is None:
             return
+        self.held_batch_result = result
         reference = source[0].copy()
         ids = {index for pair in slots.values() for index in pair}
         snapshot = Result([copy.deepcopy(t) for t in result.tiles if t.index in ids], list(slots.values()))
@@ -1357,8 +1512,9 @@ class MainWindow(QMainWindow):
         self.run_pair_batch()
 
     def run_pair_batch(self):
+        from .capture import pressed_pair_numbers
         try:
-            while self.batch_slots and self.running and active(self.hwnd):
+            while self.batch_slots and self.running and active(self.hwnd) and pressed_pair_numbers() == {0}:
                 slot = next(iter(self.batch_slots))
                 slots = self.batch_slots.copy()
                 selected = self.batch_slots.pop(slot)
@@ -1376,10 +1532,11 @@ class MainWindow(QMainWindow):
             self.batch_slots = None
             return
         token = self.generation
+        queue = self.batch_slots
         wait_ms = max(0, round((self.settings.batch_pair_interval - (time.monotonic()-self.batch_started))*1000))
         self.batch_timer_pending = True
         def resume():
-            if token == self.generation:
+            if token == self.generation and self.batch_slots is queue:
                 self.batch_timer_pending = False
                 self.safe(self.run_pair_batch)
         QTimer.singleShot(wait_ms, self, resume)
@@ -1443,7 +1600,7 @@ class MainWindow(QMainWindow):
                 try:
                     finish()
                 finally:
-                    if token == self.generation:
+                    if token == self.generation and not self.batch_timer_pending:
                         self.batch_reference = self.batch_result = None
                         self.batch_slots = None
             QTimer.singleShot(delay_ms, self, lambda: self.safe(finish_or_stop))
@@ -1717,7 +1874,8 @@ class MainWindow(QMainWindow):
 
     def quick_debug(self):
         from tempfile import TemporaryDirectory
-        image = self.canvas.image
+        image, result, pair, count = self.canvas.review_snapshot or (
+            self.canvas.image, self.canvas.result, self.canvas.pair, self.canvas.pair_count)
         if image is None:
             self.status.setText('保存する盤面画像がありません。先に画像を取得してください。')
             return
@@ -1736,12 +1894,11 @@ class MainWindow(QMainWindow):
                     self.quick_folder = folder
                     break
         folder = self.quick_folder
-        result = self.canvas.result
         preview = pixmap(image)
         painter = QPainter(preview)
         try:
-            paint_hints(painter, result, self.canvas.pair, True,
-                        labels=True, pair_count=self.canvas.pair_count)
+            paint_hints(painter, result, pair, True, labels=True, pair_count=count)
+            paint_review_marks(painter, result, self.canvas.review_marks, self.canvas.review_layers)
         finally:
             painter.end()
         with TemporaryDirectory(dir=folder) as temporary:
@@ -1751,7 +1908,14 @@ class MainWindow(QMainWindow):
             if not preview.save(str(annotated)):
                 raise OSError('注釈画像を保存できませんでした')
             record = Path(temporary) / 'result.json'
-            record.write_text(json.dumps(result.to_dict() if result is not None else None,
+            data = result.to_dict() if result is not None else None
+            if data and (self.canvas.review_marks or self.canvas.review_layers):
+                for tile in data['tiles']:
+                    if tile['index'] in self.canvas.review_marks:
+                        tile['user_expected'] = self.canvas.review_marks[tile['index']]
+                    if tile['index'] in self.canvas.review_layers:
+                        tile['user_expected_layer'] = self.canvas.review_layers[tile['index']]
+            record.write_text(json.dumps(data,
                                          ensure_ascii=False, indent=2), encoding='utf-8')
             sources = (board, annotated, record)
             while True:
@@ -1771,46 +1935,10 @@ class MainWindow(QMainWindow):
                     raise
                 break
         names = '・'.join(path.name for path in targets)
+        self.canvas.clear_review()
         self.status.setText(f'保存しました：{folder}（{names}）')
 
-    def save_debug(self):
-        from dataclasses import asdict
-        from datetime import datetime
-        import shutil
-
-        if self.last_debug is None:
-            return
-        image, result, settings = self.last_debug
-        if image is None:
-            return
-        folder = self.debug_directory() / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-        folder.mkdir(parents=True)
-        write_image(folder/'board.png', image)
-        preview = pixmap(image)
-        painter = QPainter(preview)
-        selected = self.canvas.pair if result is self.result else 0
-        paint_hints(painter, result, selected, True, labels=True, pair_count=settings.pair_count)
-        painter.end()
-        if not preview.save(str(folder/'annotated.png')):
-            raise OSError('判定後の盤面画像を保存できませんでした')
-        data = asdict(settings)
-        for index, entry in enumerate(data['templates']):
-            source = self.base / entry['path']
-            if source.is_file():
-                entry['path'] = f'templates/{index}{source.suffix}'
-                target = folder / entry['path']
-                target.parent.mkdir(exist_ok=True)
-                shutil.copyfile(source, target)
-        display = dict(mode=self.source, running=self.running, selected_pair=selected,
-                       overlay_visible=self.overlay.isVisible(), validated=self.validated_frame)
-        for name, value in [('result', result.to_dict()), ('settings', data), ('display', display)]:
-            (folder/(name+'.json')).write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
-
     def closeEvent(self, event):
-        try:
-            self.save_debug()
-        except Exception as exc:
-            QMessageBox.warning(self, 'デバッグ保存に失敗しました', str(exc))
         if self.settings.remember_size:
             size = self.normalGeometry().size() if self.isMinimized() else self.size()
             self.settings.last_size = [size.width(), size.height()]
