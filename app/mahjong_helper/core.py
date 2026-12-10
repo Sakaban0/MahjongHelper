@@ -66,6 +66,10 @@ class Settings:
     batch_pair_interval: float = 0.5
     initial_width: int = 1250
     initial_height: int = 900
+    show_free_on_main: bool = False
+    show_blocked_on_main: bool = False
+    grayscale_blocked: bool = False
+    mini_window_enabled: bool = False
     debug_mode: bool = False
     remember_size: bool = False
     last_size: list = field(default_factory=list)

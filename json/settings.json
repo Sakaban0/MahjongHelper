@@ -1,6 +1,6 @@
 {
-  "tile_width": 73.0,
-  "tile_height": 90.5,
+  "tile_width": 68.0,
+  "tile_height": 85.0,
   "layer_dx": -6.0,
   "layer_dy": -6.0,
   "threshold": 0.78,
@@ -900,6 +900,11 @@
       "id": "自動-a01c73aba3",
       "group": "自動-a01c73aba3",
       "path": "templates/自動-a01c73aba3.png"
+    },
+    {
+      "id": "自動-0bb4e219bf",
+      "group": "自動-0bb4e219bf",
+      "path": "templates/自動-0bb4e219bf.png"
     }
   ],
   "ignored_regions": [
@@ -943,7 +948,11 @@
   "batch_pair_interval": 0.01,
   "initial_width": 1250,
   "initial_height": 900,
-  "debug_mode": true,
+  "show_free_on_main": false,
+  "show_blocked_on_main": false,
+  "grayscale_blocked": false,
+  "mini_window_enabled": false,
+  "debug_mode": false,
   "remember_size": true,
   "last_size": [
     1150,
