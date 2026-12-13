@@ -1,22 +1,40 @@
-# 上海 画面認識ヘルパー
+# Mahjong Helper 3.0.0
 
-**バージョン 2.3.0**
+上海麻雀ソリティアの盤面を画像認識し、取れる牌やペアをゲーム画面に表示する Windows 用ヘルパーです。
 
-EXE版は **MahjongHelper-Setup.exe** を実行し、スタートメニューの **Mahjong Helper** から起動します。アンインストールは Windows の「インストールされているアプリ」から行えます。個人設定、デバッグ画像、初回に作成される仮想環境はインストール先に残ります。GitHubから取得したソースは、フォルダごと展開して **Start-Desktop.vbs** をダブルクリックします。通常の起動にはどちらもコンソールを表示しません。初めて使うPCには Windows 用 Python 3.12（64ビット）と Python ランチャーを用意してください。初回起動時に必要なライブラリをインストールします。
+## インストール（Windows x64）
+
+[MahjongHelper-Setup-3.0.0.exe をダウンロード](https://github.com/Sakaban0/MahjongHelper/releases/download/v3.0.0/MahjongHelper-Setup-3.0.0.exe) ・ [リリース情報](https://github.com/Sakaban0/MahjongHelper/releases/tag/v3.0.0)
+
+1. 旧版を終了し、設定を引き継ぐ場合は使用中の json フォルダをバックアップします。
+2. インストーラーを実行し、確認画面で OK を押します。Python の別途インストールは不要です。
+3. スタートメニューから **Mahjong Helper** を起動します。対象ウィンドウを選び、ゲームに合わせて盤面と保有領域を指定します。
+
+インストール先は `%LOCALAPPDATA%\MahjongHelper\app` です。初回設定に登録牌180件を含みます。設定と登録牌は exe 横の `json` に保存され、アンインストール後も残ります。既存の設定がある場合はそちらを優先します。ソース版・ポータブル版から移行する場合はアプリを閉じてから使用中の json をフォルダごとコピーしてください。
+
+## ソース版と開発用フォルダ
 
 | 場所 | 内容 |
 | --- | --- |
-| app | アプリ本体、操作ガイド、サンプル、開発ツール |
-| debug | クイックデバッグで保存した盤面画像・注釈画像・判定結果。連番フォルダに保存します |
-| json | 使用中の設定と登録した牌の見本。設定を引き継ぐときはこのフォルダごとコピーします |
+| Start-Desktop.vbs | ソース版の起動。Windows x64 版 Python 3.12 と初回のネット接続が必要です |
+| app/mahjong_helper | アプリ本体、認識データ、効果音、CPU処理用DLL |
+| app/json | 初期設定と登録牌。公開版には個人プリセットや画面座標を含めていません |
+| app/config | Python依存関係と設定例 |
+| app/tools | exe・インストーラー作成ツールとCPU処理のソース |
+| app/tests・app/examples | 自動テストとサンプル盤面 |
+| debug | ソース版のクイックデバッグ出力先。実行時に作成します |
 
-[操作ガイド](app/docs/GUIDE.md) · [検証記録](app/docs/VALIDATION.md)
+[操作ガイド](app/docs/GUIDE.md) ・ [ビルド手順](app/docs/PORTABLE.md) ・ [検証記録](app/docs/VALIDATION.md)
 
-開発時のコマンドは app フォルダで実行します。配布用 ZIP は次のコマンドで app/dist に作成できます。
+## インストーラーの再作成
+
+Python 3.12 x64、Windows Installer、.NET Framework 4.x の C# コンパイラーを使用します。リポジトリのルートで実行します。
 
 ~~~powershell
 cd app
+.\setup.cmd
+.\.venv\Scripts\python.exe -m pip install pyinstaller==6.22.3
 .\.venv\Scripts\python.exe -m tools.build_installer
 ~~~
 
-配布版には登録済みの牌見本を同梱しています。初期設定は json/settings.json、登録見本は json/templates に入っています。ZIP版を更新するときは既存の json を引き継いでください。初回セットアップには Python（3.12で動作確認済み）とネット接続が必要です。
+出力先は `app/dist` です。同じバージョンのポータブル版が存在するときはそれを再利用します。ソースを変更した場合は以前のポータブル版を別の場所に退避してから再ビルドしてください。

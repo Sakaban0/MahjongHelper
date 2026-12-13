@@ -20,13 +20,19 @@ def background_mask(hsv):
     if len(saturated) > len(samples)*.55:
         counts = np.bincount(saturated[:, 0]//6, minlength=30)
         centre = int(counts.argmax())*6+3
-        dist = np.minimum(abs(hsv[:, :, 0].astype(float)-centre), 180-abs(hsv[:, :, 0].astype(float)-centre))
         reference = saturated[np.minimum(abs(saturated[:, 0].astype(float)-centre), 180-abs(saturated[:, 0].astype(float)-centre)) <= 12]
         if len(reference) < len(samples)*.5:
             return np.zeros((h, w), bool), False
         median = np.median(reference, axis=0)
-        mask = (dist <= 13) & (hsv[:, :, 1] >= max(35, median[1]-85)) & (abs(hsv[:, :, 2].astype(float)-median[2]) <= 85)
-        return mask, True
+        # Hue wraps at 180. Round fractional medians inward for integer HSV.
+        sat = max(35, int(np.ceil(median[1]-85)))
+        low, high = int(np.ceil(median[2]-85)), int(np.floor(median[2]+85))
+        mask = cv2.inRange(hsv, (centre-13, sat, low), (centre+13, 255, high))
+        if centre < 13:
+            mask |= cv2.inRange(hsv, (centre+167, sat, low), (179, 255, high))
+        elif centre+13 >= 180:
+            mask |= cv2.inRange(hsv, (0, sat, low), (centre-167, 255, high))
+        return mask.view(bool), True
     dark = samples[(samples[:, 1] < 45) & (samples[:, 2] < 130)]
     if len(dark) > len(samples)*.7:
         value = np.median(dark[:, 2])
@@ -42,9 +48,10 @@ def _strip(mask, x0, y0, x1, y1):
     return mask[y0:y1, x0:x1]
 
 
-def rim_quality(hsv, rect):
+def rim_quality(hsv, rect, pale=None):
+    if pale is None:
+        pale = cv2.inRange(hsv, (0, 0, 146), (255, 84, 255)).view(bool)
     x, y, w, h = rect
-    pale = (hsv[:, :, 1] < 85) & (hsv[:, :, 2] > 145)
     # Use narrow inset strips: glyphs and shaded bevels are excluded.
     strips = [_strip(pale, x+.04*w, y+.05*h, x+.085*w, y+.95*h),
               _strip(pale, x+.915*w, y+.05*h, x+.96*w, y+.95*h),
@@ -157,16 +164,63 @@ def crosses_behind(gray, face, neighbor):
     return len(step)>=8 and np.percentile(step,10)>22
 
 
-def infer_accessibility(image, tiles, settings):
+def resolve_isolated_seams(tiles, settings):
+    """Two equally aligned bounding boxes can share a couple of bevel pixels."""
+    lookup = {t.index:t for t in tiles}
+    for left in tiles:
+        hits = left.visual['overlaps']
+        if len(hits) != 1:
+            continue
+        right = lookup[hits[0]]
+        if right.visual['overlaps'] != [left.index]:
+            continue
+        x,y,w,h = left.rect
+        a,b,c,d = right.rect
+        if not (x < a and 0 < x+w-a <= min(2,.04*min(w,c)) and abs(y-b)<=1
+                and abs(w-c)<=2 and abs(h-d)<=2):
+            continue
+        if left.visual['left_background'] < .98 or right.visual['right_background'] < .98:
+            continue
+        if any(not t.pattern or min(t.visual['rim']) < .95
+               or not .94 <= t.rect[2]/settings.tile_width <= 1.06
+               or not .94 <= t.rect[3]/settings.tile_height <= 1.06 for t in (left,right)):
+            continue
+        if any(u < a+c+.2*w and u+s > x-.2*w and v < max(y+h,b+d) and v+k > min(y,b)
+               for t in tiles if t is not left and t is not right for u,v,s,k in [t.rect]):
+            continue
+        for t in (left,right):
+            t.visual.update(complete_face=True, overlaps=[], seam_pixels=x+w-a)
+            t.auto_access = 'free'
+            t.auto_reason = '横並び2枚の両外側に背景を確認し、境界の微小な重なりを補正'
+
+
+def infer_accessibility(image, tiles, settings, cache=None):
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     background, bg_reliable = background_mask(hsv)
+    pale = cv2.inRange(hsv, (0, 0, 146), (255, 84, 255)).view(bool)
     candidates = {}
     joined_hues = {}
     colours = []
+    previous = cache.local_access if cache is not None else {}
+    current = {}
     for tile in tiles:
-        joined_hues[tile.index] = joined_body_edges(hsv, background, tile.rect)
-        candidates[tile.index] = ribs(hsv, tile.rect)
+        rect = tuple(tile.rect)
+        if cache is not None:
+            x,y,w,h = rect
+            # Include side corridors, bevels and background calibration.
+            area = (slice(max(0,y-h//2-3),y+h+h//2+3),
+                    slice(max(0,x-w//2-3),x+w+w//2+3))
+            signature = (image.shape, image[area].tobytes(),background[area].tobytes())
+            old = previous.get(rect)
+            if old and old[0] == signature:
+                current[rect] = old[:3]
+            else:
+                current[rect] = (signature,joined_body_edges(hsv,background,rect),ribs(hsv,rect))
+            _,joined_hues[tile.index],candidates[tile.index] = current[rect]
+        else:
+            joined_hues[tile.index] = joined_body_edges(hsv, background, tile.rect)
+            candidates[tile.index] = ribs(hsv, tile.rect)
         for column, hue, quality in candidates[tile.index]:
             x, y, w, h = map(round, tile.rect)
             probe = _strip(background, column, y+h*.2, column+1, y+h*.9)
@@ -179,9 +233,24 @@ def infer_accessibility(image, tiles, settings):
             if len(support) >= 3:
                 body_hue = hue
                 break
+    calibration = (body_hue,bg_reliable,settings.tile_width,settings.tile_height,
+                   tuple(v for v in joined_hues.values() if v is not None))
     for tile in tiles:
         x, y, w, h = map(round,tile.rect)
-        rim = rim_quality(hsv, tile.rect)
+        if cache is not None:
+            rect = tuple(tile.rect)
+            old = previous.get(rect)
+            neighbours = tuple((t.index,tuple(t.rect)) for t in tiles if t is not tile
+                               for u,v,s,k in [t.rect] if u < x+1.25*w and u+s > x-.25*w
+                               and v < y+1.25*h and v+k > y-.25*h)
+            context = (calibration,neighbours)
+            if old and current[rect][0] == old[0] and context == old[3]:
+                current[rect] = old
+                tile.visual = dict(old[4], overlaps=list(old[4]['overlaps']))
+                tile.auto_access,tile.auto_reason = old[5:]
+                cache.reused_tiles += 1
+                continue
+        rim = rim_quality(hsv, tile.rect, pale)
         normal = (.90 <= w/settings.tile_width <= 1.12 and .90 <= h/settings.tile_height <= 1.12)
         overlaps = [other.index for other in tiles if other is not tile and _overlap(tile.rect, other.rect) > min(w*h, other.rect[2]*other.rect[3])*.025]
         complete = normal and min(rim) >= .91 and not overlaps
@@ -304,6 +373,13 @@ def infer_accessibility(image, tiles, settings):
             tile.auto_reason = f'表面の連続した縁と{evidence}を画像から検出（絶対段数は不明）'
         else:
             tile.auto_reason = '表面は見えますが、左右の空きの画像根拠が不足'
+
+        if cache is not None:
+            current[rect] += (context,dict(tile.visual, overlaps=list(overlaps)),tile.auto_access,tile.auto_reason)
+
+    if cache is not None:
+        cache.local_access = current
+    resolve_isolated_seams(tiles, settings)
 
     if settings.use_bright_face_cue:
         # Calibrated theme: require both the observed dim and bright ivory

@@ -1,0 +1,552 @@
+[
+  [
+    {
+      "rect": [
+        520,
+        30,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        600,
+        330,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        600,
+        30,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        280,
+        130,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        40,
+        130,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        200,
+        30,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        360,
+        30,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        280,
+        330,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        280,
+        30,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        200,
+        130,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        600,
+        230,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        200,
+        330,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    }
+  ],
+  [
+    {
+      "rect": [
+        200,
+        30,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        360,
+        230,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        520,
+        330,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        520,
+        130,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        520,
+        30,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        40,
+        230,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        600,
+        330,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        40,
+        330,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        280,
+        330,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        280,
+        230,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        440,
+        330,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        440,
+        30,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    }
+  ],
+  [
+    {
+      "rect": [
+        40,
+        330,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        40,
+        230,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        600,
+        230,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        200,
+        330,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        520,
+        230,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        120,
+        130,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        440,
+        330,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        440,
+        130,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        200,
+        130,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        200,
+        30,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        360,
+        330,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        120,
+        230,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    }
+  ],
+  [
+    {
+      "rect": [
+        280,
+        330,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        360,
+        230,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        360,
+        130,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        120,
+        30,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        200,
+        330,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        360,
+        330,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        600,
+        330,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        440,
+        30,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        600,
+        230,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        40,
+        230,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        520,
+        230,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        40,
+        30,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    }
+  ],
+  [
+    {
+      "rect": [
+        280,
+        330,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        200,
+        130,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        40,
+        330,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        440,
+        330,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        280,
+        30,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        600,
+        330,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    },
+    {
+      "rect": [
+        120,
+        30,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        40,
+        230,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        520,
+        30,
+        60,
+        80
+      ],
+      "pattern": "cross"
+    },
+    {
+      "rect": [
+        40,
+        30,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        520,
+        330,
+        60,
+        80
+      ],
+      "pattern": "circle"
+    },
+    {
+      "rect": [
+        360,
+        130,
+        60,
+        80
+      ],
+      "pattern": "bars"
+    }
+  ]
+]

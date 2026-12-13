@@ -3,4 +3,10 @@ __pycache__/
 *.pyc
 /debug/
 /json/
-app/dist/
+/app/dist/
+/app/build/
+/app/archive/
+/app/test-output/
+/app/json/profiles/
+/app/json/user-presets.json
+/app/json/debug/

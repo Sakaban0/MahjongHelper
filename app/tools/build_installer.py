@@ -1,4 +1,4 @@
-"""Package the public ZIP as a per-user Windows Installer setup (Python 3.12)."""
+"""Package the portable executable as a per-user Windows Installer setup (Python 3.12)."""
 import hashlib
 import msilib as m
 from msilib import schema, sequence
@@ -7,10 +7,11 @@ import os
 import subprocess
 import tempfile
 import uuid
-import zipfile
+import shutil
 
 from mahjong_helper import __version__
-from .build_release import ROOT, ZIP_NAME, main as build_zip
+from .portable import ROOT, registered
+from mahjong_helper.core import Settings
 
 FAMILY = uuid.UUID("6a2264b4-546c-4f76-a321-cc33707847ed")
 
@@ -20,13 +21,28 @@ def guid(name):
 
 
 def main():
-    build_zip()
+    portable = ROOT/'dist'/f'MahjongHelper-{__version__}'
+    if not portable.exists():
+        from .build_desktop import build
+        build()
+    exe = portable/'MahjongHelper.exe'
+    if not exe.is_file():
+        raise FileNotFoundError(exe)
     out = ROOT / "dist"
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
         source = work / "source"
-        with zipfile.ZipFile(out / ZIP_NAME) as archive:
-            archive.extractall(source)
+        # Keep the old app/json location across major upgrades.
+        app = source/'app'
+        shutil.copytree(portable/'_internal',app/'_internal')
+        shutil.copy2(exe,app/exe.name)
+        profile = portable/'json'
+        for face in set(registered(profile)):
+            target = app/'json'/face.relative_to(profile)
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(face,target)
+        (app/'json').mkdir(exist_ok=True)
+        Settings(templates=Settings.load(profile/'settings.json').templates).save(app/'json/settings.json')
         files = sorted(p for p in source.rglob("*") if p.is_file())
         digest = hashlib.sha256()
         for file in files:
@@ -55,25 +71,23 @@ def main():
             directory = dirs[file.parent]
             component = "C"+str(i)
             # Preserve user settings and registered images during upgrade and uninstall.
-            attributes = 0x90 if file.is_relative_to(source / "json") else 0
+            attributes = 0x90 if file.is_relative_to(source / "app" / "json") else 0
             directory.start_component(component,feature,attributes,file.name,guid(file.relative_to(source).as_posix()))
             key = directory.add_file(file.name,src=str(file))
-            if file.name == "Start-Desktop.vbs":
+            if file == app/exe.name:
                 m.add_data(db,"Directory",[("ProgramMenuFolder","TARGETDIR",".")])
                 m.add_data(db,"Shortcut",[("Launch","ProgramMenuFolder","MJHELPER|Mahjong Helper",component,
-                                            "[SystemFolder]wscript.exe",'"[#'+key+']"',None,None,None,None,1,"APPDIR")])
-        for name in ("json","debug"):
-            directory = dirs[source/name]
-            directory.start_component("Folder"+name,feature,0,uuid=guid("folder/"+name))
-            m.add_data(db,"CreateFolder",[(directory.logical,directory.component)])
+                                            "[#"+key+"]",None,None,None,None,None,1,dirs[app].logical)])
         cab.commit(db)
         db.Close()
-        setup = work / "MahjongHelper-Setup.exe"
+        setup = work / f"MahjongHelper-Setup-{__version__}.exe"
         compiler = Path(os.environ["WINDIR"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-        subprocess.run([str(compiler),"/nologo","/target:winexe","/reference:System.Windows.Forms.dll",
+        version = work/'Version.cs'
+        version.write_text(f'[assembly: System.Reflection.AssemblyFileVersion("{__version__}.0")]')
+        subprocess.run([str(compiler),"/nologo","/codepage:65001","/target:winexe","/platform:x64","/reference:System.Windows.Forms.dll",
                         "/resource:"+str(msi)+",payload","/out:"+str(setup),
-                        str(ROOT/"tools/SetupLauncher.cs")],check=True)
-        setup.replace(out/setup.name)
+                        str(version),str(ROOT/"tools/SetupLauncher.cs")],check=True)
+        shutil.copy2(setup,out/setup.name)
         print(out/setup.name)
 
 

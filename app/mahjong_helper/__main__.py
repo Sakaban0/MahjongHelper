@@ -2,6 +2,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+from .paths import PROFILE, app_dir
 
 
 def import_bundled_tiles(profile):
@@ -48,15 +49,18 @@ def import_bundled_tiles(profile):
 
 def main():
     parser = argparse.ArgumentParser(description='画面画像だけを使う上海ペア補助アプリ')
-    default_profile = Path(__file__).resolve().parents[2] / 'json' / 'settings.json'
-    parser.add_argument('--config', default=default_profile)
+    default_profile = app_dir() / PROFILE
+    parser.add_argument('--config', default=None)
     parser.add_argument('--image', help='起動時に開く静止画像')
     parser.add_argument('--analyze', help='GUIなしで画像を解析してJSON出力')
     parser.add_argument('--output', default='result.json')
     args = parser.parse_args()
-    if Path(args.config).resolve() == default_profile:
+    args.config = app_dir() / args.config if args.config else default_profile
+    if args.config.resolve() == default_profile:
+        default_profile.parent.mkdir(parents=True, exist_ok=True)
         import_bundled_tiles(default_profile)
-    from .core import Settings, Recognizer, read_image
+    from .core import Settings, Recognizer, read_image, configure_cpu
+    configure_cpu()
     if args.analyze:
         result = Recognizer(Settings.load(args.config), Path(args.config).resolve().parent).analyze(read_image(args.analyze))
         Path(args.output).write_text(json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding='utf-8')

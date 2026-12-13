@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from mahjong_helper import __version__
+from tools.portable import resources
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,7 +15,7 @@ ZIP_NAME = f"MahjongHelper-Windows-{__version__}.zip"
 
 
 def add_registered_tiles(archive):
-    profile = ROOT.parent / "json"
+    profile = ROOT / "json"
     settings = json.loads((profile / "settings.json").read_text(encoding="utf-8-sig"))
     entries = []
     written = set()
@@ -26,7 +27,7 @@ def add_registered_tiles(archive):
         name = hashlib.sha256(data).hexdigest() + path.suffix.lower()
         if name not in written:
             archive.writestr("app/config/registered/" + name, data)
-            archive.writestr("json/templates/" + name, data)
+            archive.writestr("app/json/templates/" + name, data)
             written.add(name)
         tile["path"] = "templates/" + name
         entry = dict(id=tile["id"], group=tile.get("group",tile["id"]), file=name)
@@ -35,7 +36,7 @@ def add_registered_tiles(archive):
         entries.append(entry)
     settings["imported_bundle_entries"] = [json.dumps([e["id"], e["group"], e["file"]], ensure_ascii=False)
                                            for e in entries]
-    archive.writestr("json/settings.json", json.dumps(settings, ensure_ascii=False, indent=2).encode("utf-8"))
+    archive.writestr("app/json/settings.json", json.dumps(settings, ensure_ascii=False, indent=2).encode("utf-8"))
     archive.writestr("app/config/registered/index.json",
                      json.dumps(entries, ensure_ascii=False, indent=2).encode("utf-8"))
 
@@ -45,11 +46,9 @@ def main():
         "setup.cmd", "start.ps1",
         "docs/GUIDE.md", "docs/VALIDATION.md", "config/requirements-tested.txt",
         "config/requirements.txt", "config/settings.example.json",
-        "mahjong_helper/visible_refs/north.png", "mahjong_helper/visible_refs/plum.png",
-        "mahjong_helper/visible_refs/tiles.png", "mahjong_helper/visible_refs/tiles.json",
     )]
-    for pattern in ("mahjong_helper/*.py", "mahjong_helper/*_patterns.npz"):
-        files.extend(sorted(ROOT.glob(pattern)))
+    files.extend(resources())
+    files.extend(sorted(ROOT.glob("mahjong_helper/*.py")))
     for name in ("board_0.png", "board_1.png", "board_2.png", "board_3.png",
                  "board_4.png", "overlap_ambiguous.png", "settings.json",
                  "settings-layered.json", "templates/bars.png", "templates/circle.png",
@@ -67,7 +66,7 @@ def main():
             archive.write(ROOT.parent / 'README.md', 'README.md')
             archive.write(ROOT.parent / 'Start-Desktop.vbs', 'Start-Desktop.vbs')
             archive.write(ROOT.parent / 'Start-Desktop.cmd', 'Start-Desktop.cmd')
-            archive.writestr('json/', b'')
+            archive.writestr('app/json/', b'')
             archive.writestr('debug/', b'')
             add_registered_tiles(archive)
             for file in files:

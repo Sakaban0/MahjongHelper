@@ -2,3 +2,7 @@
 numpy==2.5.5
 opencv-python==4.14.0.94
 PySide6==6.12.0
+
+windows-capture==2.0.1; sys_platform == "win32" and platform_machine == "AMD64"
+
+PyAudioWPatch==0.2.12.9; sys_platform == "win32" and platform_machine == "AMD64"

@@ -67,6 +67,27 @@ def match(image, rect, theme):
         return str(names[best]),min(1.,float(scores[best])),max(0.,rival)
 
 
+def _supported_jade_fit(points, geometry, fit):
+    """Require independent spatial support for a retry below the usual 77%."""
+    _, origin, scale, layers, grid, accepted = fit
+    count = int(accepted.sum())
+    if count < max(16, .73 * len(points)):
+        return False
+    cells = grid[accepted]
+    # Stacked detections at a single location or a single row cannot establish
+    # both axes. Count distinct board positions without their layer number.
+    if len(np.unique(cells, axis=0)) != count:
+        return False
+    if any(len(np.unique(axis)) < 4 for axis in cells.T):
+        return False
+    projected = origin + scale * (cells * geometry[:2] / 2
+                                  + layers[accepted,None] * geometry[2:])
+    errors = np.linalg.norm(points[accepted] - projected, axis=1)
+    tolerance = max(2., 3.1 * scale)
+    return bool(np.median(errors) <= .60 * tolerance and
+                np.percentile(errors, 75) <= .85 * tolerance)
+
+
 def fit_grid(tiles, theme, face_size):
     geometry=np.array(PROJECTIONS[theme])
     width,height=face_size
@@ -75,40 +96,70 @@ def fit_grid(tiles, theme, face_size):
         return
     points=np.array([t.rect[:2] for t in faces])
     zoom=np.median(np.array(face_size)/geometry[:2])
-    best=None
-    scale_factors = np.linspace(.98, 1.16, 37) if theme == 'jade' else np.linspace(.98, 1.065, 18)
-    for scale in zoom*scale_factors:
-        pitch=geometry[:2]*scale/2
-        offsets=np.arange(6)[:,None]*geometry[2:]*scale
-        for origin in points[::2]:
-            raw=(points[:,None]-origin-offsets)/pitch
-            errors=np.linalg.norm((raw-np.rint(raw))*pitch,axis=2)
-            z=errors.argmin(axis=1)
-            residual=errors.min(axis=1)
-            accepted=residual<max(2.,3.1*scale)
-            score=(accepted.sum(),-round(float(np.median(residual)), 0),-z[accepted].sum(),-float(residual[accepted].sum()))
+    def search(scale_factors):
+        best=None
+        for scale in zoom*scale_factors:
+            pitch=geometry[:2]*scale/2
+            offsets=np.arange(6)[:,None]*geometry[2:]*scale
             if theme == 'jade':
-                # High layers approach the next half-cell phase. One stray
-                # contour must not invert the whole stack at smaller zooms.
-                support = accepted.sum() - .08 * z[accepted].sum()
-                score = (support, accepted.sum(), -float(residual[accepted].sum()))
-            if best is None or score>best[0]:
-                best=(score,origin,scale,z,np.rint(raw[np.arange(len(z)),z]).astype(int),accepted)
+                # Evaluate all origins together. Keep the previous tie order.
+                raw = (points[None,:,None,:]-points[::2,None,None,:]-offsets)/pitch
+                delta = (raw-np.rint(raw))*pitch
+                squared = delta[...,0]**2 + delta[...,1]**2
+                levels = squared.argmin(axis=2)
+                errors = np.sqrt(squared.min(axis=2))
+                valid = errors < max(2.,3.1*scale)
+                counts = valid.sum(axis=1)
+                support = counts - .08*(levels*valid).sum(axis=1)
+                for i in np.flatnonzero(support == support.max()):
+                    accepted = valid[i]
+                    score = (support[i], counts[i], -float(errors[i,accepted].sum()))
+                    if best is None or score > best[0]:
+                        z = levels[i]
+                        grid = np.rint(raw[i,np.arange(len(z)),z]).astype(int)
+                        best = (score,points[2*i],scale,z,grid,accepted)
+                continue
+            for origin in points[::2]:
+                raw=(points[:,None]-origin-offsets)/pitch
+                errors=np.linalg.norm((raw-np.rint(raw))*pitch,axis=2)
+                z=errors.argmin(axis=1)
+                residual=errors.min(axis=1)
+                accepted=residual<max(2.,3.1*scale)
+                score=(accepted.sum(),-round(float(np.median(residual)), 0),-z[accepted].sum(),-float(residual[accepted].sum()))
+                if best is None or score>best[0]:
+                    best=(score,origin,scale,z,np.rint(raw[np.arange(len(z)),z]).astype(int),accepted)
+        return best
+
+    normal = np.linspace(.98, 1.16, 37) if theme == 'jade' else np.linspace(.98, 1.065, 18)
+    best = search(normal)
+    required = len(faces)*.77
+    if theme == 'jade' and best[-1].sum() < required:
+        # Contours can include the bevel. On wide layouts a small pitch error
+        # compounds across columns. Preserve every successful normal fit.
+        narrow = search(np.arange(940,980)/1000)
+        if narrow[-1].sum() >= required:
+            best = narrow
+        else:
+            # A detected face may include its bevel or part of the next face.
+            # Refit the projection only, leaving all detection boxes untouched.
+            wide = search(np.arange(800,1161,2)/1000)
+            best = max((best, narrow, wide), key=lambda fit: fit[0])
     score,origin,scale,layers,grid,accepted=best
-    if accepted.sum()<len(faces)*.77:
-        return
+    if accepted.sum() < required:
+        if theme != 'jade' or not _supported_jade_fit(points, geometry, best):
+            return
     # Translate the reference to the lowest observed phase.
     slots={(int(z),int(x),int(y)):t for t,z,(x,y),ok in zip(faces,layers,grid,accepted) if ok}
     return slots,origin,geometry*scale
 
 
-def read_board(image,result,settings,theme):
+def read_board(image,result,settings,theme,cache=None):
     if theme is None:
         return False
     w,h=map(round,result.face_size)
     if theme=='jade':
         from .jade import read_jade
-        return read_jade(image,result,settings)
+        return read_jade(image,result,settings,cache)
     if theme=='blue':
         for t in result.tiles:
             x,y,tw,th=t.rect

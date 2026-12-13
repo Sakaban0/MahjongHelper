@@ -6,20 +6,40 @@ import cv2
 import numpy as np
 
 from .alternate import fit_grid
+from . import jade_native
 
 
 def glyph(crop):
+    return _glyph(cv2.resize(crop, (40, 50), interpolation=cv2.INTER_AREA))
+
+
+def _glyph(face):
     # Only the central ink is used; bevels, debug outlines and drop shadows
     # should not become part of the label.
-    patch = cv2.resize(crop, (40, 50), interpolation=cv2.INTER_AREA)[5:-5, 4:-4]
-    color = patch.astype(np.float32)
-    chroma = color.max(axis=2) - color.min(axis=2)
-    pigment = (np.maximum(0, 250-color) * (chroma > 32)[:,:,None])
-    # Exclude the amber and lime used by the helper's optional debug outline.
-    b,g,r = color.transpose(2,0,1)
-    pigment[((r>235)&(g>180)&(b<146)) | ((g>207)&(r<115)&(b>107)&(b<163))] = 0
+    return _central_glyph(face[5:-5, 4:-4])
+
+
+def _pigment(patch):
+    if jade_native.lib is not None:
+        return jade_native.ink(patch)
+    # Saturated byte subtraction matches max(0, 250-colour). The input is
+    # BGR, so the debug outline vetoes below are in B,G,R order.
+    b,g,r = cv2.split(patch)
+    chroma = cv2.max(cv2.max(b,g),r) - cv2.min(cv2.min(b,g),r)
+    mask = cv2.inRange(chroma,33,255)
+    amber = cv2.inRange(patch,(0,181,236),(145,255,255))
+    lime = cv2.inRange(patch,(108,208,0),(162,255,114))
+    mask = cv2.bitwise_and(mask,cv2.bitwise_not(cv2.bitwise_or(amber,lime)))
+    return cv2.subtract((250,250,250,0),patch,mask=mask).astype(np.float32)
+
+
+def _normalize(pigment):
     pigment = cv2.GaussianBlur(pigment,(3,3),.8).ravel()
     return pigment / max(1., np.linalg.norm(pigment))
+
+
+def _central_glyph(patch):
+    return _normalize(_pigment(patch))
 
 
 @lru_cache(maxsize=1)
@@ -29,22 +49,55 @@ def references():
 
 
 def white_dragon(crop):
-    b,g,r = cv2.resize(crop,(40,50),interpolation=cv2.INTER_AREA).astype(float).transpose(2,0,1)
-    # Four blue ornaments on an otherwise unprinted field. A cast shadow may
-    # darken the field or hide one corner. A uniform white region is insufficient.
-    blue = (b>r+42)&(b>g+40)
-    corners = [blue[y:y+11,x:x+10].sum() for x in (2,28) for y in (2,37)]
-    center = np.stack((b,g,r),axis=2)[13:37,10:30]
-    is_frame = (sum(count>=3 for count in corners)>=3 or min(corners[0],corners[2])>=8 or min(corners[1],corners[3])>=8)
-    horizontal = max(blue[:14,8:32].sum(axis=1).max(), blue[-14:,8:32].sum(axis=1).max())
-    return (horizontal >= 6 and is_frame and
-            (np.ptp(center,axis=2)>35).mean()<.035 and
-            np.median(center)>175 and np.mean(blue[12:38,10:30])<.015)
+    return _white_dragon(cv2.resize(crop, (40, 50), interpolation=cv2.INTER_AREA))
+
+
+def _white_dragon(face):
+    if jade_native.lib is not None:
+        return bool(jade_native.analyze(face[None])[0][0])
+    # Most single probes have no blue ornaments at all. Even the weakest
+    # valid frame requires three disjoint corners of three pixels each.
+    blue = _blue_pixels(face)
+    if cv2.countNonZero(blue.view(np.uint8)) < 9:
+        return False
+    return bool(_white_flags(face[None],blue[None])[0])
+
+
+def _blue_pixels(image):
+    b,g,r = cv2.split(image.astype(np.int16))
+    return (b>r+42)&(b>g+40)
+
+
+def _white_flags(faces, blue=None):
+    # Signed channels avoid overflow. Check the expensive centre statistics
+    # only for faces that have both ornaments and a horizontal blue frame.
+    n = len(faces)
+    if blue is None:
+        blue = _blue_pixels(faces.reshape(-1,40,3)).reshape(n,50,40)
+    corners = np.array([blue[:,y:y+11,x:x+10].sum(axis=(1,2))
+                        for x in (2,28) for y in (2,37)])
+    framed = (((corners>=3).sum(axis=0)>=3) |
+              ((corners[0]>=8)&(corners[2]>=8)) |
+              ((corners[1]>=8)&(corners[3]>=8)))
+    if not framed.any():
+        return framed
+    rows = blue[:,:,8:32].sum(axis=2)
+    framed &= (rows[:,:14].max(axis=1)>=6) | (rows[:,-14:].max(axis=1)>=6)
+    for i in np.flatnonzero(framed):
+        center = faces[i,13:37,10:30]
+        framed[i] = (np.mean(blue[i,12:38,10:30])<.015 and
+                     (np.ptp(center,axis=2)>35).mean()<.035 and np.median(center)>175)
+    return framed
 
 
 def circle_count(crop):
     """Red and green rows are shared; blue centers distinguish five from six."""
-    b,g,r = cv2.resize(crop,(48,60),interpolation=cv2.INTER_AREA).astype(float).transpose(2,0,1)
+    return _circle_pixels(cv2.resize(crop,(48,60),interpolation=cv2.INTER_AREA).tobytes())
+
+
+@lru_cache(maxsize=512)
+def _circle_pixels(pixels):
+    b,g,r = cv2.split(np.frombuffer(pixels,np.uint8).reshape(60,48,3).astype(np.int16))
     red = (r>g+28)&(r>b+28)
     green = (g>r+18)&(g>b+14)
     blue = (b>r+30)&(b>g+26)
@@ -117,10 +170,10 @@ def recover_shaded_faces(image, result):
     """Recover partly shaded paper only with a matching face on this board."""
     from .core import Tile
     w, h = map(round, result.face_size)
-    refs = [(t.pattern, glyph(image[y:y+b, x:x+a])) for t in result.tiles
-            for x, y, a, b in [t.rect] if t.pattern and .9*w < a < 1.1*w
-            and .9*h < b < 1.1*h]
-    if not refs:
+    originals = [(t.pattern,t.rect) for t in result.tiles
+                 if t.pattern and .9*w < t.rect[2] < 1.1*w and .9*h < t.rect[3] < 1.1*h]
+    refs = None
+    if not originals:
         return
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     contours, _ = cv2.findContours(cv2.inRange(gray, 200, 255), cv2.RETR_EXTERNAL,
@@ -132,6 +185,8 @@ def recover_shaded_faces(image, result):
             continue
         if any(abs(t.rect[0]-x) < .45*w and abs(t.rect[1]-y) < .45*h for t in result.tiles):
             continue
+        if refs is None:
+            refs = [(name,glyph(image[v:v+d,u:u+c])) for name,(u,v,c,d) in originals]
         sample = glyph(image[y:y+h, x:x+w])
         scores = sorted(((float(sample @ ref), name) for name, ref in refs), reverse=True)
         score, name = scores[0]
@@ -176,6 +231,65 @@ def exposed_front_face(image, tile, tiles):
                 np.mean(top[-margin:] > 235) > .90)
 
 
+def visible_step(image, rect, direction):
+    """Require a continuous top edge with felt above both levels."""
+    if image is None:
+        return False
+    x,y,w,h = rect
+    edge = x if direction < 0 else x+w
+    def top(side):
+        a,b = sorted((edge+round(side*.16*w),edge+round(side*.32*w)))
+        lo,hi = y-round(.08*h), y+round(.18*h)
+        if a<0 or b>image.shape[1] or lo<0 or hi>image.shape[0] or b<=a:
+            return None
+        strip = image[lo:hi,a:b].astype(np.int16)
+        paper = (strip.min(axis=2)>165).mean(axis=1) >= .8
+        rows = np.flatnonzero(paper[:-2] & paper[1:-1] & paper[2:])
+        if not len(rows) or rows[0]<2:
+            return None
+        blue,green,red = strip[:rows[0]-1].transpose(2,0,1)
+        if ((green>red+20)&(green>blue+15)).mean()<.75:
+            return None
+        return int(rows[0])+lo-y
+    inside,outside = top(-direction),top(direction)
+    return (inside is not None and outside is not None and abs(inside)<=.04*h
+            and .05*h <= outside-inside <= .13*h)
+
+
+def lower_neighbor(tile, tiles, direction, image=None):
+    """Require both the fitted grid and a visible downward step on this side."""
+    v = tile.visual
+    z, cell = v.get('estimated_layer'), v.get('half_grid')
+    if not z or not cell or v.get('higher_blocker') is not False:
+        return False
+    if v.get('left_blocked' if direction < 0 else 'right_blocked') is not False:
+        return False
+    x, y, w, h = tile.rect
+    found = False
+    for other in tiles:
+        if other is tile:
+            continue
+        a, b, c, d = other.rect
+        gap = x-a-c if direction < 0 else a-x-w
+        if abs(gap) > .30*w or abs(b-y) > .62*h:
+            continue
+        # An unfitted fragment or a half-row neighbour makes the edge ambiguous.
+        level = other.visual.get('estimated_layer')
+        grid = other.visual.get('half_grid')
+        drop = b-y
+        if (level == z-1 and .025*h <= drop < .05*h and
+                .05*h <= drop+(d-h)/2 <= .13*h and visible_step(image,tile.rect,direction)):
+            drop += (d-h)/2
+        if (level is None or level >= z or not grid or
+                grid[0] != cell[0]+2*direction or grid[1] != cell[1] or
+                not (.85*w <= c <= 1.15*w and .85*h <= d <= 1.15*h) or
+                not (.05*h <= drop <= .25*h) or
+                abs((a+c/2)-(x+w/2)-direction*w-drop) > .12*w):
+            return False
+        found = True
+    return found
+
+
 def check_side_evidence(image, tile, tiles):
     """Distinguish exposed felt beyond a pile from paper on its side."""
     x,y,w,h = map(round,tile.rect)
@@ -210,6 +324,11 @@ def check_side_evidence(image, tile, tiles):
         blocked.append(not open_side and (paper(edge) or (adjacent and (paper(near) or paper(far)))))
 
     if all(blocked) and tile.auto_access=='free':
+        for direction in (-1, 1):
+            if lower_neighbor(tile, tiles, direction, image):
+                side = '左' if direction < 0 else '右'
+                tile.auto_reason = f'{side}隣は段数と牌面のずれから下段と判定'
+                return
         tile.auto_access='unknown'
         tile.auto_reason='左右に隣牌の牌面が続くため保留'
     if tile.auto_access=='free' or not any(exposed):
@@ -269,12 +388,29 @@ def verify_faces(image, tiles):
 
 
 def classify(crop):
-    names, samples = references()
-    scores = samples @ glyph(crop)
+    face = cv2.resize(crop, (40, 50), interpolation=cv2.INTER_AREA)
+    return _classify_face(face.tobytes())
+
+
+@lru_cache(maxsize=2048)
+def _central_scores(pixels):
+    patch = np.frombuffer(pixels, dtype=np.uint8).reshape(40,32,3)
+    return references()[1] @ _central_glyph(patch)
+
+
+@lru_cache(maxsize=2048)
+def _classify_face(pixels):
+    face = np.frombuffer(pixels, dtype=np.uint8).reshape(50, 40, 3)
+    scores = _central_scores(face[5:-5,4:-4].tobytes())
+    return _decision(scores, _white_dragon(face))
+
+
+def _decision(scores, white):
+    names, _ = references()
     best = int(scores.argmax())
     strength = float(scores[best])
     rival = float(scores[names != names[best]].max())
-    if white_dragon(crop):
+    if white:
         corner_score = max(0., float(scores[names == '白'].max()))
         if corner_score < .59:
             return None, True
@@ -282,6 +418,22 @@ def classify(crop):
     if names[best] != '白' and strength > .88 and strength - rival > .04:
         return (str(names[best]), min(1., strength), rival), True
     return None, strength > .65
+
+
+@lru_cache(maxsize=128)
+def _shifted_faces(pixels):
+    """One grid location, up to eight offsets. Cache only immutable results."""
+    faces = np.frombuffer(pixels,np.uint8).reshape(-1,50,40,3)
+    if jade_native.lib is not None:
+        white,pigments = jade_native.analyze(faces,pigment=True)
+    else:
+        white = _white_flags(faces)
+        patches = faces[:,5:-5,4:-4].reshape(-1,32,3)
+        pigments = _pigment(patches).reshape(-1,40,32,3)
+    samples = references()[1]
+    # Convolution must not cross tile boundaries. Preserve the original
+    # per-face reduction order for score thresholds and tie-breaking.
+    return tuple(_decision(samples @ _normalize(p),flag) for p,flag in zip(pigments,white))
 
 
 def crosses_face_junction(crop):
@@ -304,22 +456,125 @@ def crosses_face_junction(crop):
     return False
 
 
-def read_jade(image,result,settings):
+def _grid_patch(image, rect):
+    x,y,w,h = map(round,rect)
+    crop = image[y+h//6:y+h-h//6,x+w//6:x+w-w//6]
+    if not crop.size:
+        return None
+    return cv2.resize(crop,(20,24),interpolation=cv2.INTER_AREA)
+
+
+def _remember_grid(cache, slots, origin, geometry, size, image, full):
+    # Only record current observations. Never carry a removed tile forward.
+    anchors = {cell:(tuple(t.rect),_grid_patch(image,t.rect) if image is not None else None)
+               for cell,t in slots.items()}
+    accepted = {id(t) for t in slots.values()}
+    extras = {tuple(t.rect): _grid_patch(image,t.rect) for t in full
+              if image is not None and id(t) not in accepted}
+    cache.jade_grid = (origin.copy(),geometry.copy(),anchors,tuple(size),
+                       image.shape if image is not None else None,extras)
+
+
+def calibrated_grid(full, size, cache, image=None):
+    """Reuse a well supported projection, never old tiles or access decisions."""
+    if cache is not None:
+        cache.grid_reused = False
+        cache.grid_matches = 0
+    if cache is not None and cache.jade_grid is not None and len(full)>=4:
+        _,_,_,old_size,shape,_ = cache.jade_grid
+        if (shape != (image.shape if image is not None else None) or
+                any(abs(a/b-1) > .05 for a,b in zip(size,old_size))):
+            cache.jade_grid = None
+    if cache is not None and cache.jade_grid is not None and len(full)>=4:
+        origin, geometry, anchors,_,_,extras = cache.jade_grid
+        points = np.array([t.rect[:2] for t in full])
+        pitch = geometry[:2]/2
+        offsets = np.arange(6)[:,None]*geometry[2:]
+        raw = (points[:,None]-origin-offsets)/pitch
+        errors = np.linalg.norm((raw-np.rint(raw))*pitch,axis=2)
+        layers = errors.argmin(axis=1)
+        slots = {}
+        unchanged = 0
+        known_extras = 0
+        for i,(tile,z) in enumerate(zip(full,layers)):
+            tolerance = max(2.,3.1*geometry[0]/59.4)
+            if errors[i,z] >= tolerance:
+                # A previously excluded contour is harmless only while the
+                # very same pixels remain there. Never assign it a grid cell.
+                prior = extras.get(tuple(tile.rect))
+                if prior is not None:
+                    patch = _grid_patch(image,tile.rect)
+                    if patch is not None and cv2.absdiff(prior,patch).mean()<=6:
+                        known_extras += 1
+                    continue
+                # A known anchor may sit just beyond the geometric threshold
+                # after one pixel of contour jitter. Require matching ink below.
+                if image is None or errors[i,z] >= tolerance+1.5:
+                    continue
+            x,y = np.rint(raw[i,z]).astype(int)
+            cell = (int(z),int(x),int(y))
+            if cell in slots:
+                break
+            matched = False
+            if cell in anchors:
+                rect,patch = anchors[cell]
+                if image is None:
+                    matched = rect[:2] == tuple(tile.rect[:2])
+                elif (patch is not None and max(abs(a-b) for a,b in zip(rect[:2],tile.rect[:2]))<=2
+                      and all(abs(a/b-1)<=.08 for a,b in zip(tile.rect[2:],rect[2:]))):
+                    current = _grid_patch(image,rect)
+                    matched = current is not None and cv2.absdiff(patch,current).mean()<=6
+            if errors[i,z] >= tolerance and not matched:
+                continue
+            slots[cell] = tile
+            unchanged += int(matched)
+        else:
+            # An unmatched contour can change the best origin after a removal.
+            # Refit rather than carrying that uncertainty into the next turn.
+            fraction = .65 if image is not None else .8
+            if (len(slots)+known_extras==len(full) and len(slots)>=.73*len(full)
+                    and unchanged>=max(4,fraction*len(slots))):
+                cache.grid_reused = True
+                cache.grid_matches = unchanged
+                if image is not None:
+                    _remember_grid(cache,slots,origin,geometry,size,image,full)
+                return slots,origin,geometry
+    fitted = fit_grid(full,'jade',size)
+    if cache is not None:
+        cache.jade_grid = None
+        if fitted and (len(fitted[0])==len(full) or
+                       (image is not None and len(fitted[0])>=max(9,.73*len(full)))):
+            slots,origin,geometry = fitted
+            _remember_grid(cache,slots,origin,geometry,size,image,full)
+    return fitted
+
+
+def changed_pixels(previous, image):
+    if previous is None or previous[0].shape != image.shape:
+        return None
+    diff = cv2.absdiff(previous[0],image)
+    dirty = cv2.inRange(diff,(0,0,0),(0,0,0)) == 0
+    return cv2.integral(dirty.astype(np.uint8))
+
+
+def read_jade(image,result,settings,cache=None):
     from .core import Tile
     # Inner ornamental frames are smaller than full faces and vote for a
     # different grid phase. First fit only the full-size contours.
     # The score tray has tile-shaped outlines but exposes the dark felt.
+    pale = cv2.inRange(image, (151, 151, 151), (255, 255, 255))
     faces = []
     for tile in result.tiles:
         x,y,w,h = tile.rect
         crop = image[y:y+h,x:x+w]
-        if crop.size and (crop.min(axis=2)>150).mean() >= .4:
+        if crop.size and cv2.countNonZero(pale[y:y+h, x:x+w]) >= .4 * crop.shape[0] * crop.shape[1]:
             tile.index = len(faces)+1
             faces.append(tile)
     result.tiles[:] = faces
     w,h=result.face_size
     full=[t for t in result.tiles if .88*w<t.rect[2]<1.14*w and .88*h<t.rect[3]<1.14*h]
-    fitted=fit_grid(full,'jade',result.face_size)
+    fitted=calibrated_grid(full,result.face_size,cache if settings.lock_method else None,
+                           image if settings.board_history else None)
     if fitted is None:
         return False
     slots,origin,geometry=fitted
@@ -330,33 +585,66 @@ def read_jade(image,result,settings):
     left,top=grid.min(axis=0)-2
     right,bottom=grid.max(axis=0)+2
     candidates=[]
+    # Each grid plane probes many overlapping rectangles of the same size.
+    counts = cv2.integral(pale // 255)
+    minimum = .45 * (width * height)
+    local = cache is not None and settings.differential
+    previous = cache.jade_scan if local else None
+    changes = changed_pixels(previous,image)
+    old = previous[1] if changes is not None else {}
+    probes = {}
+    step = max(1, round(width / 58))
+    # Project all half-tile grid positions together, retaining x/y tie order.
+    cells = np.mgrid[left:right+1, top:bottom+1].reshape(2, -1).T
+    positions = origin + pitch * cells
     for z in planes:
-        for x in range(left,right+1):
-            for y in range(top,bottom+1):
-                u,v=np.rint(origin+pitch*[x,y]+z*offset).astype(int)
-                if u<0 or v<0 or u+width>image.shape[1] or v+height>image.shape[0]:
-                    continue
-                crop=image[v:v+height,u:u+width]
-                # Large patches of dark table or an adjacent tile cannot be
-                # accepted merely because the remaining pigment looks similar.
-                if (crop.min(axis=2)>150).mean()<.45:
-                    continue
+        points = np.rint(positions + z * offset).astype(int)
+        u,v = points.T
+        inside = (u >= 0) & (v >= 0) & (u+width <= image.shape[1]) & (v+height <= image.shape[0])
+        u,v = points[inside].T
+        pixels = counts[v+height,u+width] - counts[v,u+width] - counts[v+height,u] + counts[v,u]
+        visible = np.flatnonzero(inside)[pixels >= minimum]
+        for x,y,u,v in np.column_stack((cells[visible], points[visible])).tolist():
+            crop = image[v:v+height,u:u+width]
+            # The dirty area includes every shifted crop, even for misses.
+            probe = (u,v,width,height)
+            if changes is not None and probe in old:
+                margin = step if old[probe][1] else 0
+                x0,y0 = max(0,u-2*margin),max(0,v-3*margin)
+                x1,y1 = min(image.shape[1],u+width+margin),min(image.shape[0],v+height+margin)
+                dirty = changes[y1,x1]-changes[y1,x0]-changes[y0,x1]+changes[y0,x0]
+            else:
+                dirty = True
+            if not dirty:
+                matched, extended = old[probe]
+                cache.reused_probes += 1
+            else:
                 # Contours include one or two bevel pixels. Locate the printed
                 # face locally without changing its estimated board cell.
                 matched, plausible = classify(crop)
-                if plausible and (matched is None or matched[1] < .98 or matched[0] == '白'):
-                    step = max(1, round(width / 58))
+                extended = plausible and (matched is None or matched[1] < .98 or matched[0] == '白')
+                if extended:
+                    offsets = []
+                    faces = []
                     for dx,dy in ((-1,-1),(0,-2),(-1,-2),(-2,-2),(-2,-3),(1,-2),(1,0),(0,1)):
                         a,b=u+dx*step,v+dy*step
                         if a<0 or b<0 or a+width>image.shape[1] or b+height>image.shape[0]:
                             continue
-                        shifted, _ = classify(image[b:b+height,a:a+width])
+                        offsets.append((dx,dy))
+                        faces.append(cv2.resize(image[b:b+height,a:a+width],(40,50),
+                                                interpolation=cv2.INTER_AREA).tobytes())
+                    matches = _shifted_faces(b''.join(faces)) if faces else ()
+                    for (dx,dy),(shifted,_) in zip(offsets,matches):
                         if shifted:
                             shifted=(shifted[0],shifted[1]-.001*(abs(dx)+abs(dy)),shifted[2])
                         if shifted and (matched is None or shifted[1]>matched[1]):
                             matched=shifted
-                if matched and (matched[1]>.91 or (z,x,y) in slots):
-                    candidates.append((matched,(z,x,y),(int(u),int(v),int(width),int(height))))
+            if local:
+                probes[probe] = (matched, extended)
+            if matched and (matched[1]>.91 or (z,x,y) in slots):
+                candidates.append((matched,(z,x,y),(int(u),int(v),int(width),int(height))))
+    if local:
+        cache.jade_scan = (image.copy(),probes)
     used=set()
     manual={entry['id'] for entry in settings.templates if not entry['id'].startswith('自動-')}
     for (name,score,rival),key,rect in sorted(candidates,key=lambda item:-item[0][1]):
@@ -401,7 +689,24 @@ def read_jade(image,result,settings):
             fits.append((error, (layer, int(cell[0]), int(cell[1]))))
         fits.sort()
         if fits[0][0] <= .035 and (len(fits)==1 or fits[1][0]-fits[0][0] >= .02):
-            blockers.add(fits[0][1])
+            key = fits[0][1]
+            blockers.add(key)
+            z,x,y = key
+            # A higher right neighbour can clip the face width. Only restore
+            # an existing, confidently identified tile at a unique grid cell.
+            if (z>0 and key not in slots and .88*width <= w < .96*width
+                    and .96*height <= h <= 1.06*height and u+width<=image.shape[1]
+                    and neighbor.pattern and not neighbor.pattern.startswith('自動-')
+                    and neighbor.confidence >= .9 and min(neighbor.visual.get('rim') or [0])>=.95
+                    and (z+1,x+2,y) in slots and visible_step(image,neighbor.rect,-1)):
+                right = slots[z+1,x+2,y]
+                a,b,c,d = right.rect
+                if (0 <= a-u-w <= .06*width and .04*height <= v-b <= .12*height
+                        and not any(abs(o.rect[0]+o.rect[2]-u)<.25*width and
+                                    abs(o.rect[1]-v)<.65*height for o in result.tiles if o is not neighbor)):
+                    neighbor.visual['restored_width'] = int(w)
+                    neighbor.rect = (u,v,int(width),h)
+                    slots[key] = neighbor
 
     for (z,x,y),t in slots.items():
         above=any(k>z and abs(a-x)<2 and abs(b-y)<2 for k,a,b in slots)
