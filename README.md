@@ -18,7 +18,7 @@
 | --- | --- |
 | Start-Desktop.vbs | ソース版の起動。Windows x64 版 Python 3.12 と初回のネット接続が必要です |
 | app/mahjong_helper | アプリ本体、認識データ、効果音、CPU処理用DLL |
-| app/json | 初期設定と登録牌。公開版には個人プリセットや画面座標を含めていません |
+| app/json | 初期設定と登録牌。デバッグ機能は初期状態でオフです。盤面・無視領域・保有領域の位置は Solitaire Mahjong Classic 用です。画面に合わせて「領域設定」で調整してください |
 | app/config | Python依存関係と設定例 |
 | app/tools | exe・インストーラー作成ツールとCPU処理のソース |
 | app/tests・app/examples | 自動テストとサンプル盤面 |

@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from mahjong_helper import __version__
-from tools.portable import resources
+from tools.portable import resources, initial_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,7 +16,7 @@ ZIP_NAME = f"MahjongHelper-Windows-{__version__}.zip"
 
 def add_registered_tiles(archive):
     profile = ROOT / "json"
-    settings = json.loads((profile / "settings.json").read_text(encoding="utf-8-sig"))
+    settings = initial_settings(profile)
     entries = []
     written = set()
     for tile in settings["templates"]:

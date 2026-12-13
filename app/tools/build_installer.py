@@ -10,7 +10,7 @@ import uuid
 import shutil
 
 from mahjong_helper import __version__
-from .portable import ROOT, registered
+from .portable import ROOT, registered, initial_settings
 from mahjong_helper.core import Settings
 
 FAMILY = uuid.UUID("6a2264b4-546c-4f76-a321-cc33707847ed")
@@ -42,7 +42,7 @@ def main():
             target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(face,target)
         (app/'json').mkdir(exist_ok=True)
-        Settings(templates=Settings.load(profile/'settings.json').templates).save(app/'json/settings.json')
+        Settings(**initial_settings(profile)).save(app/'json/settings.json')
         files = sorted(p for p in source.rglob("*") if p.is_file())
         digest = hashlib.sha256()
         for file in files:

@@ -13,6 +13,17 @@ ASSETS = (
 )
 
 
+DEBUG_FLAGS = ('debug_mode', 'timeline_debug', 'plan_debug', 'save_failure',
+               'collect_cases', 'collect_success', 'speed_details')
+
+
+def initial_settings(profile):
+    """Keep the play configuration, without enabling diagnostic recording."""
+    data = json.loads((profile/'settings.json').read_text(encoding='utf-8-sig'))
+    data.update(dict.fromkeys(DEBUG_FLAGS, False))
+    return data
+
+
 def resources():
     for name in ASSETS:
         path = PACKAGE / name

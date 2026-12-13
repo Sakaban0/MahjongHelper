@@ -1,25 +1,25 @@
 {
-  "tile_width": 60,
-  "tile_height": 80,
-  "layer_dx": -6,
-  "layer_dy": -6,
+  "tile_width": 76.0,
+  "tile_height": 93.0,
+  "layer_dx": -6.0,
+  "layer_dy": -6.0,
   "threshold": 0.78,
   "ambiguity_margin": 0.07,
-  "interval_ms": 400,
+  "interval_ms": 100,
   "stable_frames": 3,
   "change_threshold": 1.5,
   "surface_brightness": 155,
   "flat_board": false,
   "auto_pairs": true,
-  "auto_register": false,
+  "auto_register": true,
   "use_bright_face_cue": false,
   "roi": [
-    0.0,
-    0.0,
-    1.0,
-    1.0
+    0.089453,
+    0.136957,
+    0.673047,
+    0.722464
   ],
-  "window_title": "",
+  "window_title": "Solitaire Mahjong Classic",
   "templates": [
     {
       "id": "三萬",
@@ -922,13 +922,36 @@
       "path": "templates/自動-21e9ef93a1.png"
     }
   ],
-  "ignored_regions": [],
-  "stock_regions": [],
+  "ignored_regions": [
+    [
+      0.5983749274521184,
+      0.0050150451354062184,
+      0.1497388276262333,
+      0.18655967903711135
+    ]
+  ],
+  "stock_regions": [
+    [
+      0.3604178757980267,
+      0.009027081243731194,
+      0.23969820081253626,
+      0.16549648946840523
+    ]
+  ],
   "imported_bundle_entries": [],
   "prioritize_stock": true,
   "prioritize_height": true,
   "pair_priority": "stock",
-  "pair_ranks": null,
+  "pair_ranks": {
+    "clear": 1,
+    "chain": 2,
+    "stock": 3,
+    "height": 4,
+    "near": 5,
+    "gain": 0,
+    "open": 0,
+    "safe": 0
+  },
   "no_pair_text": "取れるペアが見つかりません",
   "idle_text": "待機中",
   "recognizing_text": "画像認識中",
@@ -936,79 +959,106 @@
   "searching_text": "ペアを探しています",
   "notice_font_size": 18,
   "no_pair_position": [
-    0.02,
-    0.02
+    0.5098427357069485,
+    0.15461296682575792
   ],
-  "disjoint_pairs": false,
-  "pair_count": 1,
-  "pair_click_interval": 0.01,
-  "batch_pair_interval": 0.5,
+  "disjoint_pairs": true,
+  "pair_count": 20,
+  "pair_click_interval": 0.05,
+  "batch_pair_interval": 0.01,
   "initial_width": 1250,
   "initial_height": 900,
   "show_free_on_main": false,
   "show_blocked_on_main": false,
   "grayscale_blocked": false,
   "auto_pair_trace": false,
-  "target_effect": false,
+  "target_effect": true,
   "lookahead": true,
   "reserve_chain": true,
   "parallel_chain": true,
   "endgame": true,
-  "show_chain": false,
-  "preview_steps": 2,
+  "show_chain": true,
+  "preview_steps": 3,
   "animate_chain": true,
-  "lock_method": false,
+  "lock_method": true,
   "adaptive_batch": false,
-  "deeper_strategy": false,
-  "auto_stock": false,
-  "auto_recover": false,
+  "deeper_strategy": true,
+  "auto_stock": true,
+  "auto_recover": true,
   "sound_enabled": true,
-  "sound_volume": 30,
-  "sound_combo": true,
+  "sound_volume": 60,
+  "sound_combo": false,
   "combo_every": 5,
-  "pair_tone": "pachi",
-  "combo_tone": "pachi",
-  "rising_pitch": true,
-  "sound_pair": true,
+  "pair_tone": "modern",
+  "combo_tone": "modern",
+  "rising_pitch": false,
+  "sound_pair": false,
   "sound_auto": true,
-  "sound_failure": true,
+  "sound_failure": false,
   "dash_speed": 45,
   "chain_opacity": 70,
-  "chain_numbers": false,
+  "chain_numbers": true,
   "warn_dead_end": true,
   "suggest_stock": true,
   "stock_capacity": 4,
-  "plan_debug": true,
+  "plan_debug": false,
   "search_depth": 2,
   "endgame_tiles": 20,
   "search_ms": 10,
-  "mini_window_enabled": false,
+  "mini_window_enabled": true,
   "speed_main": true,
   "speed_mini": true,
-  "speed_game": false,
+  "speed_game": true,
   "app_theme": "auto",
-  "hud_enabled": false,
-  "hud_auto": false,
-  "hud_opacity": 25,
+  "hud_enabled": true,
+  "hud_auto": true,
+  "hud_opacity": 0,
   "hud_charts": [
     "line",
     "radar",
-    "wave"
+    "spectrum",
+    "eta",
+    "heat",
+    "cpu",
+    "history",
+    "suits"
   ],
-  "hud_sizes": {},
+  "hud_sizes": {
+    "auto": 100,
+    "line": 100,
+    "radar": 110,
+    "wave": 130,
+    "spectrum": 110,
+    "eta": 100,
+    "heat": 110,
+    "cpu": 100,
+    "history": 130,
+    "suits": 130
+  },
   "hud_colors": {},
   "hud_system_cpu": false,
   "hud_output": "",
-  "hud_designs": {},
-  "hud_theme": "neon",
+  "hud_designs": {
+    "auto": "table",
+    "line": "minimal",
+    "radar": "minimal",
+    "wave": "minimal",
+    "spectrum": "iso",
+    "eta": "table",
+    "heat": "table",
+    "cpu": "minimal",
+    "history": "table",
+    "suits": "radio"
+  },
+  "hud_theme": "retro",
   "hud_positions": {
     "eta": [
       0.5,
       0.03
     ],
     "heat": [
-      0.02,
-      0.72
+      0.04453176162409954,
+      0.6977567886658795
     ],
     "cpu": [
       0.98,
@@ -1019,8 +1069,8 @@
       0.96
     ],
     "history": [
-      0.02,
-      0.54
+      0.0,
+      0.0
     ],
     "suits": [
       0.98,
@@ -1035,8 +1085,8 @@
       0.18
     ],
     "auto": [
-      0.5,
-      0.96
+      0.6429930247305009,
+      0.1543274244004171
     ]
   },
   "hud_position": [
@@ -1045,14 +1095,14 @@
   ],
   "speed_details": false,
   "gap_check": true,
-  "board_history": false,
-  "differential": false,
+  "board_history": true,
+  "differential": true,
   "fast_settle": true,
   "parallel_masks": true,
   "early_capture": true,
   "predict_settle": true,
-  "capture_mode": "auto",
-  "draft_enabled": true,
+  "capture_mode": "printwindow",
+  "draft_enabled": false,
   "draft_throttle": true,
   "check_failure": false,
   "exclude_failure": true,
@@ -1062,13 +1112,19 @@
   "success_limit_mb": 100,
   "case_limit_mb": 200,
   "tuning_backup": {},
-  "failure_wait": 0.5,
+  "failure_wait": 0.1,
   "failure_limit": 1,
   "speed_corner": "右下",
   "speed_font_size": 14,
-  "speed_position": [],
+  "speed_position": [
+    1.0,
+    0.0
+  ],
   "debug_mode": false,
-  "timeline_debug": true,
-  "remember_size": false,
-  "last_size": []
+  "timeline_debug": false,
+  "remember_size": true,
+  "last_size": [
+    1320,
+    949
+  ]
 }
